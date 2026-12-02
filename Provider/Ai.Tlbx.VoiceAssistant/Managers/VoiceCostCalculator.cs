@@ -88,8 +88,7 @@ public static class VoiceCostCalculator
         return new(decimal.Round(cost, 12), complete, complete ? null : "Some usage dimensions or prices are missing; known cost is a partial estimate.");
     }
 
-    /// <summary>Verified public rates on 2026-10-17. Unknown snapshots and processing tiers require explicit rates.
-    /// The schedule does not infer prices for GPT-Live 1.1 before API pricing is published.</summary>
+    /// <summary>Verified public rates on 2026-12-02. Unknown snapshots and processing tiers require explicit rates.</summary>
     public static VoiceCostRates? GetRates(UsageReport usage)
     {
         if (usage.ProviderId == "openrouter" && usage.ServiceTier == null)
@@ -102,9 +101,13 @@ public static class VoiceCostCalculator
         const string openai = "https://developers.openai.com/api/docs/pricing";
         VoiceCostRates? rates = (usage.ProviderId, model) switch
         {
-            ("openai", "gpt-live-1") => new() { SessionMinute = 0.05m, SourceUrl = openai },
+            ("openai", "gpt-live-1.1" or "gpt-live-1") => new() { SessionMinute = 0.05m, SourceUrl = openai },
             ("openai", "gpt-realtime-2.1") => new() { TextInput = 4, CachedTextInput = .4m, TextOutput = 24, AudioInput = 32, CachedAudioInput = .4m, AudioOutput = 64, ImageInput = 5, CachedImageInput = .5m, SourceUrl = openai },
             ("openai", "gpt-realtime-2.1-mini") => new() { TextInput = .6m, CachedTextInput = .06m, TextOutput = 2.4m, AudioInput = 10, CachedAudioInput = .3m, AudioOutput = 20, ImageInput = .8m, CachedImageInput = .08m, SourceUrl = openai },
+            ("openai", "gpt-6.2-sol") when usage.TotalInputTokens <= 272000 => new() { TextInput = 2, CachedTextInput = .1m, CacheWrite = 2.5m, TextOutput = 10, SourceUrl = openai },
+            ("openai", "gpt-6.2-sol") => new() { TextInput = 4, CachedTextInput = .2m, CacheWrite = 5, TextOutput = 15, SourceUrl = openai },
+            ("openai", "gpt-6.2-astra") when usage.TotalInputTokens <= 272000 => new() { TextInput = 8, CachedTextInput = .4m, CacheWrite = 10m, TextOutput = 40, SourceUrl = openai },
+            ("openai", "gpt-6.2-astra") => new() { TextInput = 16, CachedTextInput = .8m, CacheWrite = 20m, TextOutput = 60, SourceUrl = openai },
             ("openai", "gpt-6.1-sol") when usage.TotalInputTokens <= 272000 => new() { TextInput = 2, CachedTextInput = .1m, CacheWrite = 2.5m, TextOutput = 10, SourceUrl = openai },
             ("openai", "gpt-6.1-sol") => new() { TextInput = 4, CachedTextInput = .2m, CacheWrite = 5, TextOutput = 15, SourceUrl = openai },
             ("openai", "gpt-6-luna") when usage.TotalInputTokens <= 272000 => new() { TextInput = .1m, CachedTextInput = .01m, CacheWrite = .125m, TextOutput = .5m, SourceUrl = openai },
@@ -112,24 +115,26 @@ public static class VoiceCostCalculator
             ("openai", "gpt-6-astra") when usage.TotalInputTokens <= 272000 => new() { TextInput = 10, CachedTextInput = 1, CacheWrite = 12.5m, TextOutput = 50, SourceUrl = openai },
             ("openai", "gpt-6-astra") => new() { TextInput = 20, CachedTextInput = 2, CacheWrite = 25, TextOutput = 75, SourceUrl = openai },
             ("google", "gemini-3.8-live" or "gemini-3.8-live-extended-thinking" or "gemini-3.1-flash-live-preview") => new() { TextInput = .75m, TextOutput = 4.5m, AudioInput = 3, AudioOutput = 12, ImageInput = 1, SourceUrl = "https://ai.google.dev/gemini-api/docs/pricing" },
+            ("google", "gemini-3.5-transcribe-live" or "gemini-3.5-live-translate-preview") => new() { AudioInput = 3.5m, TextOutput = 21m, AudioOutput = 21m, SourceUrl = "https://ai.google.dev/gemini-api/docs/pricing" },
             ("google", "gemini-2.5-flash-native-audio-latest" or "gemini-2.5-flash-native-audio-preview-12-2025") => new() { TextInput = .5m, TextOutput = 2, AudioInput = 3, AudioOutput = 12, ImageInput = 3, SourceUrl = "https://ai.google.dev/gemini-api/docs/pricing" },
             ("openai", "gpt-live-transcribe" or "gpt-realtime-whisper") => new() { InputAudioMinute = .017m, SourceUrl = openai },
             ("openai", "gpt-transcribe") => new() { InputAudioMinute = .0045m, SourceUrl = openai },
             ("openai", "gpt-realtime-translate") => new() { InputAudioMinute = .034m, SourceUrl = openai },
-            ("xai", "grok-transcribe") => new() { InputAudioMinute = .20m / 60, SourceUrl = "https://docs.x.ai/developers/pricing" },
+            ("xai", "grok-voice-transcribe-2.0" or "grok-voice-transcribe-1.0" or "grok-transcribe") => new() { InputAudioMinute = .20m / 60, SourceUrl = "https://docs.x.ai/developers/pricing" },
             ("xai", "grok-voice-3.0" or "grok-voice-latest" or "grok-voice-2.0") => new() { SessionMinute = .08m, InputAudioMinute = .08m, OutputAudioMinute = .08m, TextInputEvent = .004m, SourceUrl = "https://docs.x.ai/developers/models/speech-to-speech" },
+            ("mistral", "voxtral-mini-transcribe-realtime-3-0") => new() { InputAudioMinute = .008m, SourceUrl = "https://docs.mistral.ai/deployment/laplateforme/pricing/" },
             _ => null
         };
         if (rates == null) return null;
         var multiplier = usage.ServiceTier switch {
             null or "default" or "standard" => 1m,
-            "fast" or "priority" when usage.ProviderId == "openai" && model is "gpt-6.1-sol" or "gpt-6-luna" or "gpt-6-astra" => 2m,
-            "flex" when usage.ProviderId == "openai" && model is "gpt-6.1-sol" or "gpt-6-luna" or "gpt-6-astra" => .5m,
+            "fast" or "priority" when usage.ProviderId == "openai" && model is "gpt-6.2-sol" or "gpt-6.2-astra" or "gpt-6.1-sol" or "gpt-6-luna" or "gpt-6-astra" => 2m,
+            "flex" when usage.ProviderId == "openai" && model is "gpt-6.2-sol" or "gpt-6.2-astra" or "gpt-6.1-sol" or "gpt-6-luna" or "gpt-6-astra" => .5m,
             "ultrafast" when usage.ProviderId == "openai" && model is "gpt-6.1-sol" or "gpt-6-astra" => 6m,
             _ => 0m
         };
         if (multiplier == 0) return null;
         return rates with { TextInput = rates.TextInput * multiplier, CachedTextInput = rates.CachedTextInput * multiplier,
-            CacheWrite = rates.CacheWrite * multiplier, TextOutput = rates.TextOutput * multiplier, VerifiedOn = "2026-10-17" };
+            CacheWrite = rates.CacheWrite * multiplier, TextOutput = rates.TextOutput * multiplier, VerifiedOn = "2026-12-02" };
     }
 }

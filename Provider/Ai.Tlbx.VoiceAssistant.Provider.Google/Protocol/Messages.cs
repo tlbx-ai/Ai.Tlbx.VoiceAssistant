@@ -49,6 +49,27 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google.Protocol
 
         [JsonPropertyName("historyConfig")]
         public HistoryConfig? HistoryConfig { get; set; }
+
+        [JsonPropertyName("translationConfig")]
+        public TranslationConfig? TranslationConfig { get; set; }
+    }
+
+    public class TranslationConfig
+    {
+        [JsonPropertyName("targetLanguageCode")]
+        public string TargetLanguageCode { get; set; } = string.Empty;
+
+        [JsonPropertyName("echoTargetLanguage")]
+        public bool? EchoTargetLanguage { get; set; }
+    }
+
+    public class InputAudioTranscriptionConfig
+    {
+        [JsonPropertyName("languageCodes")]
+        public List<string>? LanguageCodes { get; set; }
+
+        [JsonPropertyName("customVocabulary")]
+        public List<string>? CustomVocabulary { get; set; }
     }
 
     public class HistoryConfig

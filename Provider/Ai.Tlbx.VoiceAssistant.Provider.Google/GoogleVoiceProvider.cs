@@ -367,6 +367,11 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google
                     (settings.Thinking.Level == SessionThinkingLevel.Minimal || settings.Thinking.Budget.HasValue))
                     throw new ArgumentException("Extended Thinking supports low, medium or high thinking levels, not minimal or token budgets.");
             }
+            if (settings.Model == GoogleModel.Gemini35LiveTranslatePreview &&
+                string.IsNullOrWhiteSpace(settings.TranslationConfig?.TargetLanguageCode))
+            {
+                throw new ArgumentException("Gemini 3.5 Live Translate requires TranslationConfig.TargetLanguageCode.");
+            }
             if (!settings.VoiceActivityDetection.AutomaticDetection)
             {
                 throw new InvalidOperationException(
@@ -418,6 +423,25 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google
 
             var voiceName = _settings.Voice.ToString();
 
+            var isTranscribeLive = _settings.Model == GoogleModel.Gemini35TranscribeLive;
+            var isTranslateLive = _settings.Model == GoogleModel.Gemini35LiveTranslatePreview;
+            var responseModality = isTranscribeLive ? "TEXT" : _settings.ResponseModality;
+
+            object? inputAudioTranscription = null;
+            if (isTranscribeLive || _settings.TranscriptionConfig.EnableInputTranscription)
+            {
+                var hasCustomTranscriptionConfig =
+                    (_settings.TranscriptionConfig.LanguageCodes?.Count ?? 0) > 0 ||
+                    (_settings.TranscriptionConfig.CustomVocabulary?.Count ?? 0) > 0;
+                inputAudioTranscription = hasCustomTranscriptionConfig
+                    ? new InputAudioTranscriptionConfig
+                    {
+                        LanguageCodes = _settings.TranscriptionConfig.LanguageCodes is { Count: > 0 } codes ? codes : null,
+                        CustomVocabulary = _settings.TranscriptionConfig.CustomVocabulary is { Count: > 0 } vocab ? vocab : null
+                    }
+                    : new EmptyObject();
+            }
+
             var setup = new SetupMessage
             {
                 Setup = new Setup
@@ -425,9 +449,9 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google
                     Model = _settings.GetModelId(),
                     GenerationConfig = new GenerationConfig
                     {
-                        ResponseModalities = new List<string> { _settings.ResponseModality },
+                        ResponseModalities = new List<string> { responseModality },
                         ThinkingConfig = BuildThinkingConfig(_settings),
-                        SpeechConfig = new SpeechConfig
+                        SpeechConfig = isTranscribeLive ? null : new SpeechConfig
                         {
                             VoiceConfig = new VoiceConfig
                             {
@@ -443,16 +467,23 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google
                         TopK = _settings.TopK,
                         MaxOutputTokens = _settings.MaxTokens
                     },
-                    SystemInstruction = new SystemInstruction
+                    SystemInstruction = isTranscribeLive || isTranslateLive ? null : new SystemInstruction
                     {
                         Parts = new List<Part>
                         {
                             new Part { Text = _settings.Instructions }
                         }
                     },
-                    Tools = _settings.Tools.Count > 0 ? ConvertToolsToGoogleFormat() : null,
-                    InputAudioTranscription = _settings.TranscriptionConfig.EnableInputTranscription ? new EmptyObject() : null,
-                    OutputAudioTranscription = _settings.TranscriptionConfig.EnableOutputTranscription ? new EmptyObject() : null,
+                    Tools = !isTranscribeLive && !isTranslateLive && _settings.Tools.Count > 0 ? ConvertToolsToGoogleFormat() : null,
+                    InputAudioTranscription = inputAudioTranscription,
+                    OutputAudioTranscription = !isTranscribeLive && _settings.TranscriptionConfig.EnableOutputTranscription ? new EmptyObject() : null,
+                    TranslationConfig = isTranslateLive && _settings.TranslationConfig != null
+                        ? new TranslationConfig
+                        {
+                            TargetLanguageCode = _settings.TranslationConfig.TargetLanguageCode,
+                            EchoTargetLanguage = _settings.TranslationConfig.EchoTargetLanguage
+                        }
+                        : null,
                     RealtimeInputConfig = new RealtimeInputConfig
                     {
                         AutomaticActivityDetection = _settings.VoiceActivityDetection.AutomaticDetection ? new Protocol.AutomaticActivityDetection

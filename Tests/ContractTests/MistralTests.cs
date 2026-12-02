@@ -83,7 +83,16 @@ internal static class MistralTests
         var estimate = VoiceCostCalculator.Estimate(new() { ProviderId = "openrouter", ModelId = "voxtral-mini-tts-3-0", InputCharacters = 1000 },
             VoiceCostCalculator.GetRates(new() { ProviderId = "openrouter", ModelId = "voxtral-mini-tts-3-0" }));
         Check(estimate.IsComplete && estimate.KnownCostUsd == .013m, "Voxtral character cost.");
-        Console.WriteLine("PASS Mistral: routing, WAV, 22050→24000 MP3 decode, VAD, full pipeline, interruption, cost.");
+
+        var realtimeSettings = new MistralRealtimeTranscriptionSettings { Language = "de", TargetStreamingDelayMs = 480 };
+        var realtimeUri = MistralRealtimeTranscriptionProvider.BuildEndpoint(realtimeSettings);
+        Check(realtimeUri.AbsoluteUri.Contains("v1/audio/transcriptions/realtime?model=voxtral-mini-transcribe-realtime-3-0", StringComparison.Ordinal),
+            "Mistral realtime transcription endpoint includes default model query.");
+        var realtimeCost = VoiceCostCalculator.Estimate(
+            new() { ProviderId = "mistral", ModelId = MistralRealtimeTranscriptionSettings.DefaultModelId, InputAudioDuration = TimeSpan.FromMinutes(1) },
+            VoiceCostCalculator.GetRates(new() { ProviderId = "mistral", ModelId = MistralRealtimeTranscriptionSettings.DefaultModelId }));
+        Check(realtimeCost.IsComplete && realtimeCost.KnownCostUsd == .008m, "Mistral realtime STT minute cost.");
+        Console.WriteLine("PASS Mistral: routing, WAV, 22050→24000 MP3 decode, VAD, full pipeline, interruption, realtime STT, cost.");
     }
 
     public static async Task RunLiveAsync()

@@ -69,6 +69,11 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google.Models
         public AudioTranscriptionConfig TranscriptionConfig { get; set; } = new();
 
         /// <summary>
+        /// Live speech-to-speech translation configuration for <see cref="GoogleModel.Gemini35LiveTranslatePreview"/>.
+        /// </summary>
+        public GoogleTranslationConfig? TranslationConfig { get; set; }
+
+        /// <summary>
         /// The response modality to use.
         /// Note: Google requires setting AUDIO or TEXT explicitly - cannot have both simultaneously.
         /// </summary>
@@ -133,5 +138,17 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google.Models
         /// Google Live models currently ignore provider-neutral tool-call preamble policy.
         /// </summary>
         public ToolCallPreambleMode ToolCallPreambleMode { get; set; } = ToolCallPreambleMode.ProviderDefault;
+    }
+
+    /// <summary>
+    /// Translation settings for <see cref="GoogleModel.Gemini35LiveTranslatePreview"/>.
+    /// </summary>
+    public sealed class GoogleTranslationConfig
+    {
+        /// <summary>Target language code (e.g., "en", "de", "es").</summary>
+        public string TargetLanguageCode { get; set; } = string.Empty;
+
+        /// <summary>Optional flag controlling whether speech already in the target language is echoed.</summary>
+        public bool? EchoTargetLanguage { get; set; }
     }
 }

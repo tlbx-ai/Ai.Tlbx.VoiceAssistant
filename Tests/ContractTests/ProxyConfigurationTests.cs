@@ -101,9 +101,9 @@ static class ProxyConfigurationTests
             if (kind == "google")
                 Check(context.Request.QueryString["key"] == $"key-{revision}", "Google key refreshed");
             else Check(context.Request.Headers["Authorization"] == $"Bearer key-{revision}", kind + " key refreshed");
-            if (kind is "openai" or "xai")
+            if (kind is "openai" or "xai" or "xai-stt")
                 Check(context.Request.QueryString["model"] == alias, kind + " alias encoded in query");
-            if (kind is "openai-stt" or "xai-stt")
+            if (kind is "openai-stt")
                 Check(context.Request.QueryString["model"] == null, kind + " omits unsupported native model query");
             using var server = (await context.AcceptWebSocketAsync(null)).WebSocket;
             if (kind is "google" or "xai-stt")

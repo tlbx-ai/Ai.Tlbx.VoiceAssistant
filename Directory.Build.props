@@ -1,8 +1,8 @@
 <Project>
   <!-- Centralized version management for all projects -->
   <PropertyGroup>
-    <Version>11.13.1</Version>
-    <PackageReleaseNotes>Version alignment with SIP core and adapter 11.13.1, which fixes sequential REFER transfers on PBXs that omit the NOTIFY Event ID.</PackageReleaseNotes>
+    <Version>11.14.0</Version>
+    <PackageReleaseNotes>Model catalog update: add OpenAI gpt-live-1.1 (with 38-voice catalog and pricing), gpt-6.2-sol and gpt-6.2-astra pricing, obsolete legacy OpenAI gpt-4o transcribe models (shutdown 2027-02-26), update xAI STT to grok-voice-transcribe-2.0 with model query parameter, add Google Gemini 3.5 Transcribe Live and Live Translate Preview models, and add Mistral Voxtral Mini Transcribe Realtime 3.0 streaming WebSocket provider.</PackageReleaseNotes>
     <AssemblyVersion>$(Version)</AssemblyVersion>
     <FileVersion>$(Version)</FileVersion>
     

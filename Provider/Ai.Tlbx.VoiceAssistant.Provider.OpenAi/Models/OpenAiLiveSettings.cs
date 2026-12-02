@@ -9,7 +9,7 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.OpenAi.Models;
 /// <summary>GPT-Live configuration. This uses /v1/live/sessions, not the Realtime API.</summary>
 public sealed class OpenAiLiveSettings : IVoiceSettings
 {
-    public string ModelId { get; set; } = "gpt-live-1";
+    public string ModelId { get; set; } = "gpt-live-1.1";
     public string Instructions { get; set; } = "Be concise and helpful. Delegate tasks that need tools or reasoning to the backend.";
     /// <summary>Built-in voice. Use GetAvailableVoices() for the selected model; validation runs before a connection is created.</summary>
     public OpenAiVoice Voice { get; set; } = OpenAiVoice.Marin;

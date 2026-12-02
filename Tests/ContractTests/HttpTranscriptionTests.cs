@@ -185,7 +185,9 @@ static class HttpTranscriptionTests
     private static async Task VerifySpeakersAndTailAsync()
     {
         var hardware = new Hardware { Tail = new byte[480] };
+#pragma warning disable CS0618
         var options = Options(); options.TranscriptionModel = OpenAiTranscriptionModel.Gpt4oTranscribeDiarize;
+#pragma warning restore CS0618
         options.DiarizationMinimumSectionDuration = TimeSpan.FromMilliseconds(1);
         options.KnownSpeakerReferences["Known"] = "data:audio/wav;base64,AAAA";
         int requests = 0;

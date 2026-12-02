@@ -503,7 +503,7 @@ public sealed partial class OpenAiLiveProvider : IVoiceProvider, IStartupHistory
                 CollectClientTranscript(transcript);
                 OnTranscriptDelta?.Invoke(transcript);
                 OnStructuredTranscriptionReceived?.Invoke(new StructuredTranscript {
-                    ProviderId = "openai", ModelId = _settings?.ModelId ?? "gpt-live-1", Text = delta,
+                    ProviderId = "openai", ModelId = _settings?.ModelId ?? "gpt-live-1.1", Text = delta,
                     AudioStart = TimeSpan.FromMilliseconds(transcript.StartMs), AudioEnd = TimeSpan.FromMilliseconds(transcript.EndMs),
                     Segments = new[] { new TranscriptSegment { Text = delta, Speaker = role,
                         Start = TimeSpan.FromMilliseconds(transcript.StartMs), End = TimeSpan.FromMilliseconds(transcript.EndMs) } }
@@ -550,7 +550,7 @@ public sealed partial class OpenAiLiveProvider : IVoiceProvider, IStartupHistory
     private void EmitVoiceUsage(JsonObject message, bool final)
     {
         if (message["usage"] is not JsonObject usage || usage["seconds"] == null) return;
-        OnUsageReceived?.Invoke(new UsageReport { ProviderId = "openai", ModelId = _settings?.ModelId ?? "gpt-live-1", OperationId = SessionId,
+        OnUsageReceived?.Invoke(new UsageReport { ProviderId = "openai", ModelId = _settings?.ModelId ?? "gpt-live-1.1", OperationId = SessionId,
             OperationType = UsageOperationType.VoiceSession, SessionDuration = TimeSpan.FromSeconds(usage["seconds"]!.GetValue<double>()),
             IsCumulative = true, IsFinal = final, RawProviderUsageJson = usage.ToJsonString() });
     }

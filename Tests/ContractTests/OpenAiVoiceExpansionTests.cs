@@ -37,7 +37,9 @@ internal static class OpenAiVoiceExpansionTests
         input.Model = OpenAiTranscriptionModel.GptTranscribe;
         Check(input.BuildConfiguration(false)!.Delay == null, "committed-turn transcription has no live delay");
         try { input.BuildConfiguration(true); throw new Exception("Expected transport rejection"); } catch (ArgumentException) { }
+#pragma warning disable CS0618
         input.Model = OpenAiTranscriptionModel.Gpt4oTranscribe;
+#pragma warning restore CS0618
         Check(input.BuildConfiguration(true, fallbackLanguage: "de")!.Language == "de", "explicit legacy models remain supported");
         input.Enabled = false; Check(input.BuildConfiguration(true) == null, "disabled transcription");
         input.Enabled = true; input.Keywords = ["bad\nterm"];

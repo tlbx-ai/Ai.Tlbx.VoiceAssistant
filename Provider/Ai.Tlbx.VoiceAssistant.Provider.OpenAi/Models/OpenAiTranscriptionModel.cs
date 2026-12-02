@@ -17,11 +17,15 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.OpenAi.Models
         GptTranscribe,
 
         GptRealtimeWhisper,
+        [Obsolete("Deprecated by OpenAI (shutdown scheduled 2027-02-26). Prefer GptLiveTranscribe for realtime streaming or GptTranscribe for HTTP transcription.")]
         Gpt4oMiniTranscribe,
+        [Obsolete("Deprecated by OpenAI (shutdown scheduled 2027-02-26). Prefer GptLiveTranscribe for realtime streaming or GptTranscribe for HTTP transcription.")]
         Gpt4oMiniTranscribe20251215,
+        [Obsolete("Deprecated by OpenAI (shutdown scheduled 2027-02-26). Prefer GptLiveTranscribe for realtime streaming or GptTranscribe for HTTP transcription.")]
         Gpt4oTranscribe,
+        [Obsolete("Deprecated by OpenAI (shutdown scheduled 2027-02-26). Prefer GptTranscribe for HTTP transcription.")]
         Gpt4oTranscribeDiarize,
-        [Obsolete("Legacy transcription model. Prefer GptLiveTranscribe for realtime streaming or GptTranscribe for HTTP transcription.")]
+        [Obsolete("Deprecated by OpenAI (shutdown scheduled 2027-02-26). Prefer GptLiveTranscribe for realtime streaming or GptTranscribe for HTTP transcription.")]
         Whisper1,
     }
 
@@ -52,6 +56,7 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.OpenAi.Models
                 model == OpenAiTranscriptionModel.GptRealtimeWhisper;
         }
 
+#pragma warning disable CS0618
         public static bool SupportsHttpStreamingTranscription(this OpenAiTranscriptionModel model)
         {
             return model == OpenAiTranscriptionModel.GptTranscribe ||
@@ -66,7 +71,6 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.OpenAi.Models
             return model == OpenAiTranscriptionModel.Gpt4oTranscribeDiarize;
         }
 
-#pragma warning disable CS0618
         public static bool SupportsTranscriptionPrompt(this OpenAiTranscriptionModel model)
         {
             return model == OpenAiTranscriptionModel.GptLiveTranscribe ||
@@ -74,7 +78,6 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.OpenAi.Models
                 model == OpenAiTranscriptionModel.Gpt4oTranscribe ||
                 model == OpenAiTranscriptionModel.Whisper1;
         }
-#pragma warning restore CS0618
 
         public static bool SupportsRealtimeTurnDetection(this OpenAiTranscriptionModel model)
         {
@@ -97,5 +100,6 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.OpenAi.Models
                 model == OpenAiTranscriptionModel.Gpt4oMiniTranscribe ||
                 model == OpenAiTranscriptionModel.Gpt4oMiniTranscribe20251215;
         }
+#pragma warning restore CS0618
     }
 }

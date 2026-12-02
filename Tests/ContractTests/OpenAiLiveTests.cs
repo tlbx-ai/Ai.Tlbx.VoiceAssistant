@@ -36,7 +36,7 @@ internal static partial class OpenAiLiveTests
             var start = await ReadAsync(socket, timeout.Token);
             Check(start["type"]!.GetValue<string>() == "session.start", "first event is session.start");
             var session = start["session"]!;
-            Check(session["model"]!.GetValue<string>() == "gpt-live-1", "model in session body");
+            Check(session["model"]!.GetValue<string>() == "gpt-live-1.1", "model in session body");
             Check(session["audio"]!["output"]!["voice"]!.GetValue<string>() == "nuri", "catalog voice reaches WebSocket startup");
             Check(session["input"]!.AsArray().Count == 2, "history delivered before startup");
             Check(session["audio"]!["format"]!["rate"]!.GetValue<int>() == 24000, "shared audio format");

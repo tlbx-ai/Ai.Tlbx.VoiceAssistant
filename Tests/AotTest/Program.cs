@@ -15,7 +15,12 @@ using Ai.Tlbx.VoiceAssistant.Hardware.Web;
 using Ai.Tlbx.VoiceAssistant.Telnyx;
 
 OpenAiVoiceCatalog.Validate("gpt-live-1", OpenAiVoice.Nuri);
+OpenAiVoiceCatalog.Validate("gpt-live-1.1", OpenAiVoice.Calandria);
 if (OpenAiVoiceCatalog.GetVoices("gpt-realtime-2.1").Count != 10) throw new InvalidOperationException("Voice catalog missing");
+if (OpenAiVoiceCatalog.GetVoices("gpt-live-1.1").Count != 38) throw new InvalidOperationException("GPT-Live 1.1 voice catalog missing");
+_ = new Ai.Tlbx.VoiceAssistant.Provider.Mistral.MistralRealtimeTranscriptionSettings();
+_ = GoogleModel.Gemini35LiveTranslatePreview.ToApiString();
+_ = GoogleModel.Gemini35TranscribeLive.ToApiString();
 var hybridJournal = new OpenAiLiveToolJournal();
 var hybridContext = new OpenAiLiveBackendContext("aot", new("aot-job", "client", 0, null), new(), [], [],
     (_, _) => Task.CompletedTask, _ => { }) { ToolJournal = hybridJournal, GetLatestTranscript = () => new() };

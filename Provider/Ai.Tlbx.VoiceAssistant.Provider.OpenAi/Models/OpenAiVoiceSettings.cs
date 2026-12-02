@@ -233,7 +233,7 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.OpenAi.Models
             if (!Enabled) return null;
             if (webRtc && Model == OpenAiTranscriptionModel.GptTranscribe)
                 throw new ArgumentException("GptTranscribe input transcription requires WebSocket. Use GptLiveTranscribe for WebRTC.");
-            if (Model == OpenAiTranscriptionModel.Gpt4oTranscribeDiarize)
+            if (Model.SupportsDiarizedJson())
                 throw new ArgumentException("Speaker diarization requires the HTTP transcription API.");
             var lists = Model.SupportsContextLists();
             var languages = Languages.Where(x => !string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();

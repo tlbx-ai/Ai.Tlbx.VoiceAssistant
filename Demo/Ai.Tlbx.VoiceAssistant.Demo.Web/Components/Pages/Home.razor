@@ -163,7 +163,7 @@
                                                 value="@_currentModelString"
                                                 @onchange="OnModelChanged"
                                                 disabled="@_isBusy">
-                                            @foreach (var model in availableModels.Where(m => !IsConversationSupport || m.Value != "gpt-live-1"))
+                                            @foreach (var model in availableModels.Where(m => !IsConversationSupport || !IsLiveModelId(m.Value)))
                                             {
                                                 <option value="@model.Value">@model.Label</option>
                                             }
@@ -760,7 +760,9 @@
         }
     }
 
-    private bool IsLiveModel => _selectedProviderString == "OpenAI" && _currentModelString == "gpt-live-1";
+    private static bool IsLiveModelId(string? modelId) =>
+        OpenAiVoiceCatalog.IsKnownModel(modelId) && OpenAiVoiceCatalog.GetModel(modelId!).Api == OpenAiVoiceApi.Live;
+    private bool IsLiveModel => _selectedProviderString == "OpenAI" && IsLiveModelId(_currentModelString);
     private string _liveBackendMode = "client";
     private bool IsAgentHandoff => IsLiveModel && _liveBackendMode == "agent";
     private string _delegationPolicy = "balanced";
@@ -1469,17 +1471,19 @@
 
     private string GetTranscriptionModelHint()
     {
+#pragma warning disable CS0618
         return SelectedTranscriptionModel switch
         {
             OpenAiTranscriptionModel.GptRealtimeWhisper => "Compatibility model for low-latency live transcript deltas; priced by audio duration.",
             OpenAiTranscriptionModel.GptLiveTranscribe => "Recommended live transcription model with language and keyword context.",
             OpenAiTranscriptionModel.GptTranscribe => "Current transcription model; supports realtime and HTTP snapshot transcription.",
-            OpenAiTranscriptionModel.Gpt4oTranscribe => "Higher-accuracy HTTP transcription. Use Hold; OpenAI does not recommend this for ongoing Realtime microphone streams.",
-            OpenAiTranscriptionModel.Gpt4oMiniTranscribe => "Lower-cost compatibility HTTP transcription model. Prefer GptTranscribe for new work. Use Hold.",
-            OpenAiTranscriptionModel.Gpt4oMiniTranscribe20251215 => "Pinned current mini snapshot for HTTP transcription compatibility checks. Use Hold.",
-            OpenAiTranscriptionModel.Gpt4oTranscribeDiarize => "Speaker diarization. OpenAI currently supports this only through the HTTP Transcription API, so use Hold.",
+            OpenAiTranscriptionModel.Gpt4oTranscribe => "Deprecated (shutdown 2027-02-26). Prefer GptTranscribe for HTTP transcription.",
+            OpenAiTranscriptionModel.Gpt4oMiniTranscribe => "Deprecated (shutdown 2027-02-26). Prefer GptTranscribe for HTTP transcription.",
+            OpenAiTranscriptionModel.Gpt4oMiniTranscribe20251215 => "Deprecated (shutdown 2027-02-26). Prefer GptTranscribe for HTTP transcription.",
+            OpenAiTranscriptionModel.Gpt4oTranscribeDiarize => "Deprecated speaker diarization model (shutdown 2027-02-26). HTTP Transcription API only.",
             _ => "Legacy or compatibility model."
         };
+#pragma warning restore CS0618
     }
 
     private string GetTranscriptionLogProbabilitiesHint()
@@ -1662,7 +1666,7 @@
                 };
                 settings = new OpenAiLiveSettings
                 {
-                    ModelId = "gpt-live-1",
+                    ModelId = _currentModelString,
                     Voice = Enum.Parse<OpenAiVoice>(_currentVoiceString),
                     Instructions = IsAgentHandoff ? _sessionLiveInstructions : instructions + " Delegiere Aufgaben, die die aktivierten Werkzeuge benötigen, an dein Backend. Bestätige Aktionen erst nach dem geprüften Ergebnis.",
                     InitialHistory = _liveMessages.Where(m => m.ToolCallId == null && m.Role is ChatMessage.UserRole or ChatMessage.AssistantRole).TakeLast(128).ToList(),

@@ -80,8 +80,16 @@ internal static class ProviderUpdateTests
         Check((int)GoogleModel.Gemini31FlashLivePreview == 0 && (int)XaiVoiceModel.GrokVoiceLatest == 0, "Existing serialized enum values must remain stable");
         Check(new GoogleVoiceSettings().Model == GoogleModel.Gemini38Live, "Google defaults to stable 3.8");
         Check(GoogleModel.Gemini38LiveExtendedThinking.ToApiString() == "models/gemini-3.8-live-extended-thinking", "Extended Thinking model ID");
+        Check(GoogleModel.Gemini35TranscribeLive.ToApiString() == "models/gemini-3.5-transcribe-live", "Gemini 3.5 Transcribe Live model ID");
+        Check(GoogleModel.Gemini35LiveTranslatePreview.ToApiString() == "models/gemini-3.5-live-translate-preview", "Gemini 3.5 Live Translate model ID");
         Check(XaiVoiceModel.GrokVoice30.ToApiString() == "grok-voice-3.0", "Current Grok model ID");
+        Check(new XaiTranscriptionSettings().GetModelId() == "grok-voice-transcribe-2.0", "xAI STT defaults to grok-voice-transcribe-2.0");
         Check(!GoogleModel.Gemini38Live.SupportsThinkingLevel() && GoogleModel.Gemini38LiveExtendedThinking.SupportsThinkingLevel(), "Distinct 3.8 thinking capabilities");
+        var validateGoogle = typeof(GoogleVoiceProvider).GetMethod("ValidateSettings", BindingFlags.Static | BindingFlags.NonPublic)!;
+        try { validateGoogle.Invoke(null, [new GoogleVoiceSettings { Model = GoogleModel.Gemini35LiveTranslatePreview }]); throw new Exception("Expected missing translation target error"); }
+        catch (TargetInvocationException ex) when (ex.InnerException is ArgumentException) { }
+        validateGoogle.Invoke(null, [new GoogleVoiceSettings { Model = GoogleModel.Gemini35LiveTranslatePreview, TranslationConfig = new() { TargetLanguageCode = "en" } }]);
+        validateGoogle.Invoke(null, [new GoogleVoiceSettings { Model = GoogleModel.Gemini35TranscribeLive, TranscriptionConfig = new() { LanguageCodes = ["de-DE"], CustomVocabulary = ["TLBX"] } }]);
         VerifyCosts();
         await VerifyAsyncGoogleToolsAsync();
         Console.WriteLine("Provider updates passed: model IDs, stable enums, background tools, interaction status, cumulative/duplicate billing and modality/cache prices.");
@@ -115,7 +123,16 @@ internal static class ProviderUpdateTests
         Check(!googleEstimate.IsComplete && googleEstimate.KnownCostUsd == .0033135m,
             "Real Google meter: 113 unclassified input tokens stay unknown; 50 additional thought tokens use text output pricing");
         Check(!VoiceCostCalculator.Estimate(new UsageReport { InputAudioDuration = TimeSpan.FromSeconds(1) }, new() { AudioInput = 3 }).IsComplete, "Audio duration alone cannot prove token cost");
-        Check(VoiceCostCalculator.GetRates(new() { ProviderId = "openai", ModelId = "gpt-live-1.1" }) == null, "No invented 1.1 price");
+        Check(VoiceCostCalculator.GetRates(new() { ProviderId = "openai", ModelId = "gpt-live-1.1" })?.SessionMinute == .05m, "GPT-Live 1.1 verified active rate");
+        Check(VoiceCostCalculator.GetRates(new() { ProviderId = "openai", ModelId = "gpt-live-9.9-unknown" }) == null, "No invented future live price");
+        Check(VoiceCostCalculator.GetRates(new() { ProviderId = "openai", ModelId = "gpt-6.2-sol" })?.TextInput == 2m, "GPT-6.2 Sol standard rate");
+        Check(VoiceCostCalculator.GetRates(new() { ProviderId = "openai", ModelId = "gpt-6.2-astra" })?.TextInput == 8m, "GPT-6.2 Astra standard rate");
+        Check(VoiceCostCalculator.GetRates(new() { ProviderId = "openai", ModelId = "gpt-6.2-astra", ReportedInputTokens = 300000 })?.TextInput == 16m, "GPT-6.2 Astra long-context rate");
+        Check(VoiceCostCalculator.GetRates(new() { ProviderId = "openai", ModelId = "gpt-6.2-astra", ServiceTier = "fast" })?.TextOutput == 80m, "GPT-6.2 Astra fast rate");
+        Check(VoiceCostCalculator.GetRates(new() { ProviderId = "xai", ModelId = "grok-voice-transcribe-2.0" })?.InputAudioMinute == .20m / 60, "xAI STT 2.0 streaming rate");
+        Check(VoiceCostCalculator.GetRates(new() { ProviderId = "google", ModelId = "models/gemini-3.5-transcribe-live" })?.AudioInput == 3.5m, "Gemini 3.5 Transcribe Live audio rate");
+        Check(VoiceCostCalculator.GetRates(new() { ProviderId = "google", ModelId = "models/gemini-3.5-live-translate-preview" })?.AudioOutput == 21m, "Gemini 3.5 Live Translate audio rate");
+        Check(VoiceCostCalculator.GetRates(new() { ProviderId = "mistral", ModelId = "voxtral-mini-transcribe-realtime-3-0" })?.InputAudioMinute == .008m, "Mistral Voxtral Realtime STT rate");
         Check(VoiceCostCalculator.GetRates(new() { ProviderId = "openai", ModelId = "gpt-6.1-sol", ServiceTier = "ultrafast" })?.TextInput == 12m, "Ultrafast uses its verified sixfold price");
         var longContext = new UsageReport { ProviderId = "openai", ModelId = "gpt-6.1-sol", ReportedInputTokens = 300000, ReportedOutputTokens = 1000 };
         Check(VoiceCostCalculator.Estimate(longContext, VoiceCostCalculator.GetRates(longContext)).KnownCostUsd == 1.215m, "Entire long-context request uses long-context input and output prices");

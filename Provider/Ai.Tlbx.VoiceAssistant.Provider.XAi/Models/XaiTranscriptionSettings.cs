@@ -12,9 +12,15 @@ public sealed class XaiTranscriptionSettings : IVoiceSettings
         /// <summary>Routing and authentication, read on each request or reconnect.</summary>
         public ProviderEndpointOptions Connection { get; set; } = new("wss://api.x.ai/v1/stt");
 
-        /// <summary>Model ID for transcript and usage metadata. The native STT API has no model selector; gateway routing parameters belong in Connection.Endpoint.</summary>
+        /// <summary>Current default xAI streaming Speech-to-Text model.</summary>
+        public const string DefaultModelId = "grok-voice-transcribe-2.0";
+
+        /// <summary>Legacy xAI Speech-to-Text model retained for pinned sessions.</summary>
+        public const string LegacyModelId = "grok-voice-transcribe-1.0";
+
+        /// <summary>Model ID sent via the <c>model</c> query parameter on <c>wss://api.x.ai/v1/stt</c>. Defaults to <see cref="DefaultModelId"/>.</summary>
         public string? ModelId { get; set; }
-        public string GetModelId() => string.IsNullOrWhiteSpace(ModelId) ? "grok-transcribe" : ModelId;
+        public string GetModelId() => string.IsNullOrWhiteSpace(ModelId) ? DefaultModelId : ModelId;
 
     public bool InterimResults { get; set; } = true;
     public int EndpointingMs { get; set; } = 10;

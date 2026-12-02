@@ -263,6 +263,7 @@ static void VerifyXaiStructuredTranscriptionContract()
     var endpoint = endpointBuilder.Invoke(null,
         [new XaiTranscriptionSettings { Language = "de", Keyterms = ["TLBX Voice"], Diarize = true }, null]) as Uri
         ?? throw new InvalidOperationException("xAI transcription endpoint builder returned no URI.");
+    Assert(endpoint.Query.Contains("model=grok-voice-transcribe-2.0", StringComparison.Ordinal), "xAI streaming model query");
     Assert(endpoint.Query.Contains("diarize=true", StringComparison.Ordinal), "xAI streaming diarization query");
     Assert(endpoint.Query.Contains("smart_turn=0.7", StringComparison.Ordinal), "xAI Smart Turn query");
     Assert(endpoint.Query.Contains("keyterm=TLBX%20Voice", StringComparison.Ordinal), "xAI keyterm query encoding");

@@ -27,7 +27,8 @@ public static class OpenAiVoiceCatalog
     // Live additions: https://developers.openai.com/api/docs/guides/live-conversations#voice-options
     private static readonly OpenAiVoiceInfo[] All = CreateVoices();
     private static readonly IReadOnlyList<OpenAiVoiceInfo> Realtime = VoiceSet(OpenAiVoice.Alloy, OpenAiVoice.Ash, OpenAiVoice.Ballad, OpenAiVoice.Coral, OpenAiVoice.Echo, OpenAiVoice.Sage, OpenAiVoice.Shimmer, OpenAiVoice.Verse, OpenAiVoice.Marin, OpenAiVoice.Cedar);
-    private static readonly IReadOnlyList<OpenAiVoiceInfo> Live = VoiceSet(OpenAiVoice.Marin, OpenAiVoice.Quartz, OpenAiVoice.Ripple, OpenAiVoice.Vesper, OpenAiVoice.Willow, OpenAiVoice.Stone, OpenAiVoice.Gleam, OpenAiVoice.Meridian, OpenAiVoice.Bossa, OpenAiVoice.Tempo, OpenAiVoice.Beacon, OpenAiVoice.Delta, OpenAiVoice.Cinder, OpenAiVoice.Nuri, OpenAiVoice.Juni, OpenAiVoice.Flitz, OpenAiVoice.Brise, OpenAiVoice.Sillage, OpenAiVoice.Nira, OpenAiVoice.Harema, OpenAiVoice.Shida, OpenAiVoice.Noeul);
+    private static readonly IReadOnlyList<OpenAiVoiceInfo> Live1 = VoiceSet(OpenAiVoice.Marin, OpenAiVoice.Quartz, OpenAiVoice.Ripple, OpenAiVoice.Vesper, OpenAiVoice.Willow, OpenAiVoice.Stone, OpenAiVoice.Gleam, OpenAiVoice.Meridian, OpenAiVoice.Bossa, OpenAiVoice.Tempo, OpenAiVoice.Beacon, OpenAiVoice.Delta, OpenAiVoice.Cinder, OpenAiVoice.Nuri, OpenAiVoice.Juni, OpenAiVoice.Flitz, OpenAiVoice.Brise, OpenAiVoice.Sillage, OpenAiVoice.Nira, OpenAiVoice.Harema, OpenAiVoice.Shida, OpenAiVoice.Noeul);
+    private static readonly IReadOnlyList<OpenAiVoiceInfo> Live11 = VoiceSet(OpenAiVoice.Marin, OpenAiVoice.Alloy, OpenAiVoice.Ash, OpenAiVoice.Ballad, OpenAiVoice.Beacon, OpenAiVoice.Bossa, OpenAiVoice.Brise, OpenAiVoice.Calandria, OpenAiVoice.Cedar, OpenAiVoice.Cinder, OpenAiVoice.Compas, OpenAiVoice.Coral, OpenAiVoice.Delta, OpenAiVoice.Destello, OpenAiVoice.Echo, OpenAiVoice.Flitz, OpenAiVoice.Gleam, OpenAiVoice.Halo, OpenAiVoice.Harema, OpenAiVoice.Hornero, OpenAiVoice.Juni, OpenAiVoice.Luciernaga, OpenAiVoice.Meridian, OpenAiVoice.Nira, OpenAiVoice.Noeul, OpenAiVoice.Nuri, OpenAiVoice.Pearl, OpenAiVoice.Quartz, OpenAiVoice.Ripple, OpenAiVoice.Sage, OpenAiVoice.Shida, OpenAiVoice.Shimmer, OpenAiVoice.Sillage, OpenAiVoice.Stone, OpenAiVoice.Tempo, OpenAiVoice.Verse, OpenAiVoice.Vesper, OpenAiVoice.Willow);
     private static readonly IReadOnlyList<OpenAiVoiceModelInfo> Models = Array.AsReadOnly(new[] {
         new OpenAiVoiceModelInfo("gpt-realtime-2.1", "GPT Realtime 2.1", OpenAiVoiceApi.Realtime, Realtime),
         new OpenAiVoiceModelInfo("gpt-realtime-2.1-mini", "GPT Realtime 2.1 mini", OpenAiVoiceApi.Realtime, Realtime),
@@ -36,7 +37,8 @@ public static class OpenAiVoiceCatalog
         new OpenAiVoiceModelInfo("gpt-realtime", "GPT Realtime (alias)", OpenAiVoiceApi.Realtime, Realtime),
         new OpenAiVoiceModelInfo("gpt-realtime-mini", "GPT Realtime mini (legacy)", OpenAiVoiceApi.Realtime, Realtime),
         new OpenAiVoiceModelInfo("gpt-realtime-2025-08-28", "GPT Realtime (2025-08-28)", OpenAiVoiceApi.Realtime, Realtime),
-        new OpenAiVoiceModelInfo("gpt-live-1", "GPT-Live 1", OpenAiVoiceApi.Live, Live)
+        new OpenAiVoiceModelInfo("gpt-live-1.1", "GPT-Live 1.1", OpenAiVoiceApi.Live, Live11),
+        new OpenAiVoiceModelInfo("gpt-live-1", "GPT-Live 1", OpenAiVoiceApi.Live, Live1)
     });
 
     /// <summary>Models with a documented built-in voice roster, including their API kind and display name.</summary>
@@ -108,6 +110,13 @@ public static class OpenAiVoiceCatalog
         new(OpenAiVoice.Harema, "harema", "Harema", "Japanese"),
         new(OpenAiVoice.Shida, "shida", "Shida", "Japanese"),
         new(OpenAiVoice.Noeul, "noeul", "Noeul", "Korean"),
+        new(OpenAiVoice.Calandria, "calandria", "Calandria"),
+        new(OpenAiVoice.Compas, "compas", "Compas"),
+        new(OpenAiVoice.Destello, "destello", "Destello"),
+        new(OpenAiVoice.Halo, "halo", "Halo"),
+        new(OpenAiVoice.Hornero, "hornero", "Hornero"),
+        new(OpenAiVoice.Luciernaga, "luciernaga", "Luciernaga"),
+        new(OpenAiVoice.Pearl, "pearl", "Pearl"),
     ];
 }
 

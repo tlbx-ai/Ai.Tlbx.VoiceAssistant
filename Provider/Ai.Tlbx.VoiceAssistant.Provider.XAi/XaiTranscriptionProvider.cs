@@ -271,7 +271,7 @@ public sealed class XaiTranscriptionProvider : IVoiceProvider, IStructuredTransc
         }
     }
 
-    private static StructuredTranscript ParseTranscript(JsonElement root, bool forceFinal = false, string? modelId = "grok-transcribe")
+    private static StructuredTranscript ParseTranscript(JsonElement root, bool forceFinal = false, string? modelId = XaiTranscriptionSettings.DefaultModelId)
     {
         var text = root.TryGetProperty("text", out var textElement) ? textElement.GetString() ?? string.Empty : string.Empty;
         var channel = root.TryGetProperty("channel_index", out var channelElement) && channelElement.TryGetInt32(out var channelIndex)
@@ -385,6 +385,7 @@ public sealed class XaiTranscriptionProvider : IVoiceProvider, IStructuredTransc
     {
         var query = new List<string>
         {
+            $"model={Uri.EscapeDataString(settings.GetModelId())}",
             "sample_rate=16000",
             "encoding=pcm",
             $"interim_results={settings.InterimResults.ToString().ToLowerInvariant()}",

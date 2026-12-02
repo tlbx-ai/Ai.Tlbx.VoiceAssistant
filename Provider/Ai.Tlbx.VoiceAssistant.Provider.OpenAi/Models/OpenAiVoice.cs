@@ -35,4 +35,11 @@ public enum OpenAiVoice
     Harema,
     Shida,
     Noeul,
+    Calandria,
+    Compas,
+    Destello,
+    Halo,
+    Hornero,
+    Luciernaga,
+    Pearl,
 }

@@ -14,6 +14,12 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google.Models
         /// <summary>Stable native audio with background reasoning and asynchronous tools.</summary>
         Gemini38LiveExtendedThinking = 101,
 
+        /// <summary>Live API streaming speech-to-text transcription model (85+ languages, custom vocabulary).</summary>
+        Gemini35TranscribeLive = 102,
+
+        /// <summary>Live API speech-to-speech translation preview model (70+ languages).</summary>
+        Gemini35LiveTranslatePreview = 103,
+
         /// <summary>
         /// Previous Gemini 3.1 Flash Live preview model.
         /// Model: gemini-3.1-flash-live-preview
@@ -77,6 +83,8 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google.Models
             {
                 GoogleModel.Gemini38Live => "models/gemini-3.8-live",
                 GoogleModel.Gemini38LiveExtendedThinking => "models/gemini-3.8-live-extended-thinking",
+                GoogleModel.Gemini35TranscribeLive => "models/gemini-3.5-transcribe-live",
+                GoogleModel.Gemini35LiveTranslatePreview => "models/gemini-3.5-live-translate-preview",
                 GoogleModel.Gemini31FlashLivePreview => "models/gemini-3.1-flash-live-preview",
                 GoogleModel.Gemini25FlashNativeAudioLatest => "models/gemini-2.5-flash-native-audio-latest",
                 GoogleModel.GeminiLive25FlashNativeAudio => "models/gemini-live-2.5-flash-native-audio",

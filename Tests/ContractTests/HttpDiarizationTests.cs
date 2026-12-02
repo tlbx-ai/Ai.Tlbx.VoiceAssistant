@@ -169,7 +169,9 @@ static class HttpDiarizationTests
 
     internal static OpenAiHttpLiveTranscriptionOptions Options() => new()
     {
+#pragma warning disable CS0618
         TranscriptionModel = OpenAiTranscriptionModel.Gpt4oTranscribeDiarize,
+#pragma warning restore CS0618
         MaxSectionDuration = TimeSpan.FromSeconds(3), SnapshotInterval = TimeSpan.FromMilliseconds(1),
         RequestTimeout = TimeSpan.FromSeconds(2), FinalizationTimeout = TimeSpan.FromSeconds(1)
     };
