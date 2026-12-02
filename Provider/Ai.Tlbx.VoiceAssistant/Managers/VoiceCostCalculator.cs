@@ -97,7 +97,20 @@ public static class VoiceCostCalculator
                 "voxtral-small-transcribe-3-0" => new() { InputAudioMinute = .004m, VerifiedOn = "2026-10-20", SourceUrl = "https://openrouter.ai/api/v1/models?output_modalities=transcription" },
                 "voxtral-mini-tts-3-0" => new() { InputMillionCharacters = 13m, VerifiedOn = "2026-10-20", SourceUrl = "https://openrouter.ai/api/v1/models?output_modalities=speech" },
                 _ => null };
-        var model = usage.ModelId?.Replace("models/", "", StringComparison.Ordinal);
+        var model = usage.ModelId;
+        if (usage.ProviderId == "google" && model != null)
+        {
+            const string vertexMarker = "/publishers/google/models/";
+            var vertexIndex = model.IndexOf(vertexMarker, StringComparison.OrdinalIgnoreCase);
+            if (vertexIndex >= 0)
+                model = model[(vertexIndex + vertexMarker.Length)..];
+            else if (model.StartsWith("models/", StringComparison.Ordinal))
+                model = model["models/".Length..];
+        }
+        else
+        {
+            model = model?.Replace("models/", "", StringComparison.Ordinal);
+        }
         const string openai = "https://developers.openai.com/api/docs/pricing";
         VoiceCostRates? rates = (usage.ProviderId, model) switch
         {

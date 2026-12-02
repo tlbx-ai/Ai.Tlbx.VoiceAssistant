@@ -1,8 +1,8 @@
 <Project>
   <!-- Centralized version management for all projects -->
   <PropertyGroup>
-    <Version>11.15.0</Version>
-    <PackageReleaseNotes>Add Google Gemini 4 Live (models/gemini-4-live) as default Google Live model and Gemini 4 Live Translate (models/gemini-4-live-translate) with configurable thinking levels, extended voice IDs (VoiceId), instant voice replication, Proactive Video, mid-session SendContextUpdateAsync, serverContent.interactionStatus tracking, and verified pricing.</PackageReleaseNotes>
+    <Version>11.15.1</Version>
+    <PackageReleaseNotes>Fix GoogleVoiceProvider Vertex AI compatibility (issue #15): avoid sending AI Studio-only turnCoverage TURN_INCLUDES_AUDIO_ACTIVITY_AND_ALL_VIDEO on Vertex AI endpoints, add configurable VoiceActivityDetection.TurnCoverage override, add UseVertexAi/UseAiStudio helpers and deferred credential validation for OAuth2 Bearer vs API key flows, and support Vertex AI model resource paths in VoiceCostCalculator.</PackageReleaseNotes>
     <AssemblyVersion>$(Version)</AssemblyVersion>
     <FileVersion>$(Version)</FileVersion>
     

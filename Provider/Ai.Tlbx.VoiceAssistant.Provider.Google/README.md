@@ -12,12 +12,14 @@ dotnet add package Ai.Tlbx.VoiceAssistant.Provider.Google
 
 ## Usage
 
+### Google AI Studio (API Key)
+
 ```csharp
-var provider = factory.CreateGoogle(apiKey);
+var provider = new GoogleVoiceProvider(apiKey); // or GOOGLE_API_KEY / GEMINI_API_KEY
 var settings = new GoogleVoiceSettings
 {
     Voice = GoogleVoice.Puck,
-    Model = GoogleModel.Gemini38Live,
+    Model = GoogleModel.Gemini4Live,
     Instructions = "You are a helpful assistant.",
     AutomaticContextCompression = true,
     EnableSessionResumption = true
@@ -26,6 +28,23 @@ var settings = new GoogleVoiceSettings
 var assistant = new VoiceAssistant(provider, audioHardware);
 await assistant.StartAsync(settings);
 ```
+
+### Google Vertex AI (OAuth2 Bearer Token)
+
+```csharp
+var provider = new GoogleVoiceProvider(); // no AI Studio API key required
+var settings = new GoogleVoiceSettings
+{
+    Voice = GoogleVoice.Puck,
+    Model = GoogleModel.Gemini4Live,
+    Instructions = "You are a helpful assistant."
+}.UseVertexAi(projectId: "my-gcp-project", location: "global", accessToken: oauth2AccessToken);
+
+var assistant = new VoiceAssistant(provider, audioHardware);
+await assistant.StartAsync(settings);
+```
+
+You can also override `VoiceActivityDetection.TurnCoverage` explicitly (`TURN_INCLUDES_ALL_INPUT`, `TURN_INCLUDES_ONLY_ACTIVITY`, `TURN_INCLUDES_AUDIO_ACTIVITY_AND_ALL_VIDEO`, or `TURN_COVERAGE_UNSPECIFIED` to omit it). By default, AI Studio uses `TURN_INCLUDES_AUDIO_ACTIVITY_AND_ALL_VIDEO` for Gemini 3.8/4 Live models while Vertex AI uses `TURN_INCLUDES_ALL_INPUT`.
 
 ## Full Documentation
 

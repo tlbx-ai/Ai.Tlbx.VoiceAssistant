@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using Ai.Tlbx.VoiceAssistant.Interfaces;
 using Ai.Tlbx.VoiceAssistant.Models;
@@ -9,12 +10,117 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google.Models
     /// </summary>
     public class GoogleVoiceSettings : IVoiceSettings
     {
+        /// <summary>Default Gemini Developer API (AI Studio) WebSocket endpoint.</summary>
+        public const string AiStudioEndpoint = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
+
         /// <summary>Routing and authentication, read on each request or reconnect.</summary>
-        public ProviderEndpointOptions Connection { get; set; } = new("wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent") { AuthenticationHeaderName = null, ApiKeyQueryParameter = "key" };
+        public ProviderEndpointOptions Connection { get; set; } = new(AiStudioEndpoint) { AuthenticationHeaderName = null, ApiKeyQueryParameter = "key" };
 
         /// <summary>Exact gateway model/deployment ID. Null uses the built-in model; the enum still selects protocol capabilities.</summary>
         public string? ModelId { get; set; }
         public string GetModelId() => string.IsNullOrWhiteSpace(ModelId) ? Model.ToApiString() : ModelId;
+
+        /// <summary>Builds the Vertex AI BidiGenerateContent WebSocket endpoint for the specified location (default: "global").</summary>
+        public static string GetVertexAiEndpoint(string location = "global")
+        {
+            if (string.IsNullOrWhiteSpace(location))
+                throw new ArgumentException("Vertex AI location must be provided.", nameof(location));
+
+            var normalized = location.Trim();
+            return string.Equals(normalized, "global", StringComparison.OrdinalIgnoreCase)
+                ? "wss://aiplatform.googleapis.com/ws/google.cloud.aiplatform.v1beta1.LlmBidiService/BidiGenerateContent"
+                : $"wss://{normalized}-aiplatform.googleapis.com/ws/google.cloud.aiplatform.v1beta1.LlmBidiService/BidiGenerateContent";
+        }
+
+        /// <summary>Builds the fully qualified Vertex AI publisher model resource path for the specified project, model, and location.</summary>
+        public static string GetVertexAiModelId(string projectId, GoogleModel model, string location = "global") =>
+            GetVertexAiModelId(projectId, model.ToApiString(), location);
+
+        /// <summary>Builds the fully qualified Vertex AI publisher model resource path for the specified project, model name, and location.</summary>
+        public static string GetVertexAiModelId(string projectId, string modelName, string location = "global")
+        {
+            if (string.IsNullOrWhiteSpace(projectId))
+                throw new ArgumentException("Vertex AI project ID must be provided.", nameof(projectId));
+            if (string.IsNullOrWhiteSpace(location))
+                throw new ArgumentException("Vertex AI location must be provided.", nameof(location));
+            if (string.IsNullOrWhiteSpace(modelName))
+                throw new ArgumentException("Vertex AI model name must be provided.", nameof(modelName));
+
+            var trimmedModel = modelName.Trim();
+            if (trimmedModel.StartsWith("projects/", StringComparison.OrdinalIgnoreCase))
+                return trimmedModel;
+
+            if (trimmedModel.StartsWith("models/", StringComparison.OrdinalIgnoreCase))
+                trimmedModel = trimmedModel["models/".Length..];
+
+            return $"projects/{projectId.Trim()}/locations/{location.Trim()}/publishers/google/models/{trimmedModel}";
+        }
+
+        /// <summary>
+        /// Configures this settings instance for Google AI Studio (Gemini Developer API) with API key authentication.
+        /// </summary>
+        public GoogleVoiceSettings UseAiStudio(string? apiKey = null)
+        {
+            Connection = new ProviderEndpointOptions(AiStudioEndpoint)
+            {
+                ApiKey = apiKey,
+                AuthenticationHeaderName = null,
+                ApiKeyQueryParameter = "key"
+            };
+            if (!string.IsNullOrWhiteSpace(ModelId) &&
+                ModelId.StartsWith("projects/", StringComparison.OrdinalIgnoreCase))
+            {
+                ModelId = null;
+            }
+            return this;
+        }
+
+        /// <summary>
+        /// Configures this settings instance for Vertex AI with OAuth2 Bearer authentication and the Vertex AI model resource path.
+        /// </summary>
+        public GoogleVoiceSettings UseVertexAi(
+            string projectId,
+            string location = "global",
+            string? accessToken = null,
+            string? modelName = null)
+        {
+            Connection = new ProviderEndpointOptions(GetVertexAiEndpoint(location))
+            {
+                ApiKey = accessToken,
+                AuthenticationHeaderName = "Authorization",
+                AuthenticationScheme = "Bearer",
+                ApiKeyQueryParameter = null
+            };
+            ModelId = GetVertexAiModelId(projectId, modelName ?? Model.ToApiString(), location);
+            return this;
+        }
+
+        /// <summary>
+        /// Returns true when the configured endpoint or model ID targets Google Vertex AI rather than AI Studio.
+        /// </summary>
+        public bool IsVertexAiTarget()
+        {
+            if (Uri.TryCreate(Connection.Endpoint, UriKind.Absolute, out var uri))
+            {
+                var host = uri.Host;
+                if (host.Equals("aiplatform.googleapis.com", StringComparison.OrdinalIgnoreCase) ||
+                    host.EndsWith("-aiplatform.googleapis.com", StringComparison.OrdinalIgnoreCase) ||
+                    host.EndsWith(".aiplatform.googleapis.com", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+
+                if (uri.AbsolutePath.Contains("google.cloud.aiplatform.", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+
+            var modelId = GetModelId();
+            return modelId.StartsWith("projects/", StringComparison.OrdinalIgnoreCase) &&
+                modelId.Contains("/locations/", StringComparison.OrdinalIgnoreCase) &&
+                modelId.Contains("/publishers/", StringComparison.OrdinalIgnoreCase);
+        }
 
         /// <summary>
         /// Instructions for the AI assistant's behavior and personality.

@@ -29,7 +29,8 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google
         private const int AUDIO_RX_LOG_INTERVAL = 50;
         private const int MESSAGE_LOG_TRUNCATE_LENGTH = 300;
 
-        private readonly string _apiKey;
+        private readonly string? _apiKey;
+        private readonly bool _hasExplicitApiKey;
         private readonly Action<LogLevel, string> _logAction;
         private readonly GoogleToolTranslator _toolTranslator = new();
         private ClientWebSocket? _webSocket;
@@ -108,14 +109,14 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google
         /// <summary>
         /// Initializes a new instance of the <see cref="GoogleVoiceProvider"/> class.
         /// </summary>
-        /// <param name="apiKey">The Google API key. If null, reads GOOGLE_API_KEY and then GEMINI_API_KEY.</param>
+        /// <param name="apiKey">Optional Google API key (AI Studio) or OAuth2 access token (Vertex AI). If null, reads GOOGLE_API_KEY and then GEMINI_API_KEY; credentials may also be supplied per connection via <see cref="GoogleVoiceSettings.Connection"/>.</param>
         /// <param name="logAction">Optional logging action.</param>
         public GoogleVoiceProvider(string? apiKey = null, Action<LogLevel, string>? logAction = null)
         {
+            _hasExplicitApiKey = !string.IsNullOrEmpty(apiKey);
             _apiKey = apiKey
                 ?? Environment.GetEnvironmentVariable("GOOGLE_API_KEY")
-                ?? Environment.GetEnvironmentVariable("GEMINI_API_KEY")
-                ?? throw new InvalidOperationException("Google API key must be provided or set in GOOGLE_API_KEY or GEMINI_API_KEY");
+                ?? Environment.GetEnvironmentVariable("GEMINI_API_KEY");
             _logAction = logAction ?? ((level, message) => { /* no-op */ });
         }
 
@@ -139,21 +140,24 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google
 
             try
             {
-                if (string.IsNullOrEmpty(_apiKey) && string.IsNullOrEmpty(_settings.Connection.ApiKey) &&
-                    (_settings.Connection.ApiKeyQueryParameter != null || _settings.Connection.AuthenticationHeaderName != null))
-                {
-                    throw new InvalidOperationException("Google API key is not set. Please set GOOGLE_API_KEY or GEMINI_API_KEY.");
-                }
+                var isVertexAi = _settings.IsVertexAiTarget();
+                var usesApiKeyQuery = !string.IsNullOrEmpty(_settings.Connection.ApiKeyQueryParameter);
+                var fallbackCredential = isVertexAi && !usesApiKeyQuery
+                    ? (_hasExplicitApiKey ? _apiKey : null)
+                    : _apiKey;
+
+                ValidateConnectionCredentials(_settings.Connection, isVertexAi, fallbackCredential);
 
                 OnStatusChanged?.Invoke("Connecting to Google Gemini...");
 
                 _webSocket = new ClientWebSocket();
                 _setupCompletionSource = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-                _settings.Connection.Apply(_webSocket.Options, _apiKey ?? "");
-                var uri = _settings.Connection.BuildUri(fallbackApiKey: _apiKey);
-                _logAction(LogLevel.Info, "Connecting to configured Gemini endpoint");
-                _logAction(LogLevel.Info, $"API Key present: {!string.IsNullOrEmpty(_apiKey)}, Length: {_apiKey?.Length ?? 0}");
+                _settings.Connection.Apply(_webSocket.Options, fallbackCredential ?? "");
+                var uri = _settings.Connection.BuildUri(fallbackApiKey: fallbackCredential);
+                var effectiveCredential = !string.IsNullOrEmpty(_settings.Connection.ApiKey) ? _settings.Connection.ApiKey : fallbackCredential;
+                _logAction(LogLevel.Info, $"Connecting to configured Gemini endpoint ({(isVertexAi ? "Vertex AI" : "AI Studio")})");
+                _logAction(LogLevel.Info, $"Credential present: {!string.IsNullOrEmpty(effectiveCredential)}, Length: {effectiveCredential?.Length ?? 0}");
 
                 using (var connectionCts = new CancellationTokenSource(CONNECTION_TIMEOUT_MS))
                 {
@@ -431,6 +435,52 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google
             }
         }
 
+        private static void ValidateConnectionCredentials(ProviderEndpointOptions connection, bool isVertexAi, string? fallbackCredential)
+        {
+            var effectiveCredential = !string.IsNullOrEmpty(connection.ApiKey) ? connection.ApiKey : fallbackCredential;
+            var hasEndpointQueryKey = !string.IsNullOrEmpty(connection.ApiKeyQueryParameter) &&
+                Uri.TryCreate(connection.Endpoint, UriKind.Absolute, out var endpointUri) &&
+                endpointUri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries)
+                    .Any(p => string.Equals(Uri.UnescapeDataString(p.Split('=')[0]), connection.ApiKeyQueryParameter, StringComparison.Ordinal));
+
+            if (!string.IsNullOrEmpty(connection.ApiKeyQueryParameter) &&
+                string.IsNullOrEmpty(effectiveCredential) &&
+                !hasEndpointQueryKey)
+            {
+                throw new InvalidOperationException(
+                    "Google API key is not set. Provide an API key via constructor, settings.Connection.ApiKey, or GOOGLE_API_KEY / GEMINI_API_KEY.");
+            }
+
+            if (!string.IsNullOrEmpty(connection.AuthenticationHeaderName))
+            {
+                var hasExplicitHeader = connection.Headers.ContainsKey(connection.AuthenticationHeaderName);
+                var hasDynamicCallback = connection.ConfigureWebSocket != null;
+                if (string.IsNullOrEmpty(effectiveCredential) && !hasExplicitHeader && !hasDynamicCallback)
+                {
+                    throw new InvalidOperationException(isVertexAi
+                        ? "Google Vertex AI requires an OAuth2 access token via settings.Connection.ApiKey, an Authorization header, ConfigureWebSocket, or the provider constructor."
+                        : $"Google authentication header '{connection.AuthenticationHeaderName}' requires a credential via settings.Connection.ApiKey, headers, ConfigureWebSocket, or GOOGLE_API_KEY / GEMINI_API_KEY.");
+                }
+            }
+        }
+
+        internal static string? ResolveTurnCoverage(GoogleVoiceSettings settings)
+        {
+            if (settings.VoiceActivityDetection.TurnCoverage.HasValue)
+            {
+                return settings.VoiceActivityDetection.TurnCoverage.Value.ToApiString();
+            }
+
+            if (settings.IsVertexAiTarget())
+            {
+                return "TURN_INCLUDES_ALL_INPUT";
+            }
+
+            return settings.Model is GoogleModel.Gemini4Live or GoogleModel.Gemini38Live or GoogleModel.Gemini38LiveExtendedThinking
+                ? "TURN_INCLUDES_AUDIO_ACTIVITY_AND_ALL_VIDEO"
+                : "TURN_INCLUDES_ALL_INPUT";
+        }
+
         private void ResetConversationState()
         {
             _setupComplete = false;
@@ -539,6 +589,8 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google
                     : new EmptyObject();
             }
 
+            var turnCoverage = ResolveTurnCoverage(_settings);
+
             var setup = new SetupMessage
             {
                 Setup = new Setup
@@ -583,8 +635,7 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google
                             Disabled = false
                         } : new Protocol.AutomaticActivityDetection { Disabled = true },
                         ActivityHandling = _settings.VoiceActivityDetection.ActivityHandling.ToApiString(),
-                        TurnCoverage = _settings.Model is GoogleModel.Gemini4Live or GoogleModel.Gemini38Live or GoogleModel.Gemini38LiveExtendedThinking
-                            ? "TURN_INCLUDES_AUDIO_ACTIVITY_AND_ALL_VIDEO" : "TURN_INCLUDES_ALL_INPUT"
+                        TurnCoverage = turnCoverage
                     },
                     ContextWindowCompression = _settings.AutomaticContextCompression
                         ? new ContextWindowCompressionConfig
@@ -606,7 +657,7 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google
 
             _logAction(LogLevel.Info, $"Configuring session - Transcription (In/Out): {_settings.TranscriptionConfig.EnableInputTranscription}/{_settings.TranscriptionConfig.EnableOutputTranscription}");
             _logAction(LogLevel.Info, $"VAD: Start={_settings.VoiceActivityDetection.StartOfSpeechSensitivity}, End={_settings.VoiceActivityDetection.EndOfSpeechSensitivity}, Prefix={_settings.VoiceActivityDetection.PrefixPaddingMs}ms, Silence={_settings.VoiceActivityDetection.SilenceDurationMs}ms");
-            _logAction(LogLevel.Info, $"Turn handling: ActivityHandling={_settings.VoiceActivityDetection.ActivityHandling}, TurnCoverage=ALL_INPUT");
+            _logAction(LogLevel.Info, $"Turn handling: ActivityHandling={_settings.VoiceActivityDetection.ActivityHandling}, TurnCoverage={turnCoverage ?? "(omitted)"}");
 
             await SendMessageAsync(setup);
             _logAction(LogLevel.Info, "Setup message sent, awaiting confirmation");
@@ -911,7 +962,12 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google
                             _logAction(LogLevel.Info, "[VAD] Speech detected - starting user transcription");
                         }
                         _currentUserTranscript.Append(textValue);
+                        OnTranscriptionDelta?.Invoke(textValue);
                     }
+                }
+                if (inputTranscription.TryGetProperty("finished", out var finished) && finished.GetBoolean())
+                {
+                    FlushUserTranscript();
                 }
             }
 
@@ -1033,7 +1089,14 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google
 
             var userMessage = _currentUserTranscript.ToString();
             _logAction(LogLevel.Info, $"[USER-COMPLETE] {userMessage}");
-            OnMessageReceived?.Invoke(ChatMessage.CreateUserMessage(userMessage));
+            if (_settings?.Model == GoogleModel.Gemini35TranscribeLive && OnTranscriptionCompleted != null)
+            {
+                OnTranscriptionCompleted.Invoke(userMessage);
+            }
+            else
+            {
+                OnMessageReceived?.Invoke(ChatMessage.CreateUserMessage(userMessage));
+            }
             _currentUserTranscript.Clear();
         }
 

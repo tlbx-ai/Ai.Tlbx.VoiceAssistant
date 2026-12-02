@@ -40,6 +40,38 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google.Models
         /// The current Google provider implementation requires this to remain true.
         /// </summary>
         public bool AutomaticDetection { get; set; } = true;
+
+        /// <summary>
+        /// Controls which input is included in a user turn.
+        /// When null (default), the provider chooses an endpoint-compatible default:
+        /// <c>TURN_INCLUDES_AUDIO_ACTIVITY_AND_ALL_VIDEO</c> on AI Studio for Gemini 3.8/4 Live models,
+        /// and <c>TURN_INCLUDES_ALL_INPUT</c> on Vertex AI and other models.
+        /// Set to <see cref="Models.TurnCoverage.TURN_COVERAGE_UNSPECIFIED"/> to omit <c>turnCoverage</c> from the setup payload.
+        /// </summary>
+        public TurnCoverage? TurnCoverage { get; set; }
+    }
+
+    public enum TurnCoverage
+    {
+        /// <summary>
+        /// Omit <c>turnCoverage</c> from the setup payload so the server uses its default.
+        /// </summary>
+        TURN_COVERAGE_UNSPECIFIED,
+
+        /// <summary>
+        /// The turn includes only activity detected by voice activity detection.
+        /// </summary>
+        TURN_INCLUDES_ONLY_ACTIVITY,
+
+        /// <summary>
+        /// The turn includes all input since the last turn.
+        /// </summary>
+        TURN_INCLUDES_ALL_INPUT,
+
+        /// <summary>
+        /// The turn includes audio activity and all video (AI Studio / Gemini Developer API only; not supported on Vertex AI v1beta1).
+        /// </summary>
+        TURN_INCLUDES_AUDIO_ACTIVITY_AND_ALL_VIDEO
     }
 
     public enum SpeechSensitivity
@@ -72,6 +104,13 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google.Models
         public static string ToApiString(this ActivityHandling handling)
         {
             return handling.ToString();
+        }
+
+        public static string? ToApiString(this TurnCoverage turnCoverage)
+        {
+            return turnCoverage == TurnCoverage.TURN_COVERAGE_UNSPECIFIED
+                ? null
+                : turnCoverage.ToString();
         }
     }
 }
