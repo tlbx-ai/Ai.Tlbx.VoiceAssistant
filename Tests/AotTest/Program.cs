@@ -19,6 +19,8 @@ OpenAiVoiceCatalog.Validate("gpt-live-1.1", OpenAiVoice.Calandria);
 if (OpenAiVoiceCatalog.GetVoices("gpt-realtime-2.1").Count != 10) throw new InvalidOperationException("Voice catalog missing");
 if (OpenAiVoiceCatalog.GetVoices("gpt-live-1.1").Count != 38) throw new InvalidOperationException("GPT-Live 1.1 voice catalog missing");
 _ = new Ai.Tlbx.VoiceAssistant.Provider.Mistral.MistralRealtimeTranscriptionSettings();
+_ = GoogleModel.Gemini4Live.ToApiString();
+_ = GoogleModel.Gemini4LiveTranslate.ToApiString();
 _ = GoogleModel.Gemini35LiveTranslatePreview.ToApiString();
 _ = GoogleModel.Gemini35TranscribeLive.ToApiString();
 var hybridJournal = new OpenAiLiveToolJournal();

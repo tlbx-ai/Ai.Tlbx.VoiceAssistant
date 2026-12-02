@@ -49,9 +49,6 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google.Protocol
 
         [JsonPropertyName("historyConfig")]
         public HistoryConfig? HistoryConfig { get; set; }
-
-        [JsonPropertyName("translationConfig")]
-        public TranslationConfig? TranslationConfig { get; set; }
     }
 
     public class TranslationConfig
@@ -100,7 +97,31 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google.Protocol
     public class ProactivityConfig
     {
         [JsonPropertyName("proactiveAudio")]
-        public bool ProactiveAudio { get; set; }
+        public bool? ProactiveAudio { get; set; }
+
+        [JsonPropertyName("proactiveVideo")]
+        public bool? ProactiveVideo { get; set; }
+    }
+
+    public class ContextUpdateMessage
+    {
+        [JsonPropertyName("contextUpdate")]
+        public ContextUpdate ContextUpdate { get; set; } = new();
+    }
+
+    public class ContextUpdate
+    {
+        [JsonPropertyName("systemInstruction")]
+        public SystemInstruction? SystemInstruction { get; set; }
+
+        [JsonPropertyName("tools")]
+        public ContextUpdateTools? Tools { get; set; }
+    }
+
+    public class ContextUpdateTools
+    {
+        [JsonPropertyName("tools")]
+        public List<Tool> Tools { get; set; } = new();
     }
 
     public class GenerationConfig
@@ -113,6 +134,9 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google.Protocol
 
         [JsonPropertyName("thinkingConfig")]
         public GoogleThinkingConfig? ThinkingConfig { get; set; }
+
+        [JsonPropertyName("translationConfig")]
+        public TranslationConfig? TranslationConfig { get; set; }
 
         [JsonPropertyName("temperature")]
         public double? Temperature { get; set; }
@@ -152,6 +176,9 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google.Protocol
     {
         [JsonPropertyName("prebuiltVoiceConfig")]
         public PrebuiltVoiceConfig? PrebuiltVoiceConfig { get; set; }
+
+        [JsonPropertyName("voice")]
+        public string? Voice { get; set; }
     }
 
     public class PrebuiltVoiceConfig

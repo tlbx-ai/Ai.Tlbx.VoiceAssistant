@@ -37,11 +37,11 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google.Models
         /// <summary>
         /// The Google Gemini model to use for the conversation.
         /// </summary>
-        public GoogleModel Model { get; set; } = GoogleModel.Gemini38Live;
+        public GoogleModel Model { get; set; } = GoogleModel.Gemini4Live;
 
         /// <summary>
         /// Shared thinking configuration.
-        /// Gemini 3.1 Live uses qualitative levels; Gemini 2.5 Live uses token budgets.
+        /// Gemini 4 Live supports minimal (fast default), low, medium, and high levels; Gemini 2.5 Live uses token budgets.
         /// Unsupported providers can ignore this object safely.
         /// </summary>
         public SessionThinkingConfig Thinking { get; set; } = new();
@@ -50,6 +50,23 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google.Models
         /// The voice to use for AI responses.
         /// </summary>
         public GoogleVoice Voice { get; set; } = GoogleVoice.Aoede;
+
+        /// <summary>
+        /// Optional raw voice identifier for Gemini 4 Live / Live Translate extended preset voices (2,000+ voices),
+        /// replicated <c>voice_...</c> IDs, or stateless <c>voicekey_...</c> values.
+        /// When set, sent via <c>speechConfig.voiceConfig.voice</c> instead of <see cref="Voice"/>.
+        /// </summary>
+        public string? VoiceId { get; set; }
+
+        /// <summary>
+        /// Enables proactive audio so the model can decide when to speak or remain silent.
+        /// </summary>
+        public bool ProactiveAudio { get; set; }
+
+        /// <summary>
+        /// Enables Proactive Video on <see cref="GoogleModel.Gemini4Live"/> so the model can speak unprompted when a camera or screen feed changes.
+        /// </summary>
+        public bool ProactiveVideo { get; set; }
 
         /// <summary>
         /// The language code for speech input and output (BCP-47 format).
@@ -69,7 +86,7 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google.Models
         public AudioTranscriptionConfig TranscriptionConfig { get; set; } = new();
 
         /// <summary>
-        /// Live speech-to-speech translation configuration for <see cref="GoogleModel.Gemini35LiveTranslatePreview"/>.
+        /// Live speech-to-speech translation configuration for <see cref="GoogleModel.Gemini4LiveTranslate"/> and <see cref="GoogleModel.Gemini35LiveTranslatePreview"/>.
         /// </summary>
         public GoogleTranslationConfig? TranslationConfig { get; set; }
 
@@ -141,7 +158,7 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google.Models
     }
 
     /// <summary>
-    /// Translation settings for <see cref="GoogleModel.Gemini35LiveTranslatePreview"/>.
+    /// Translation settings for <see cref="GoogleModel.Gemini4LiveTranslate"/> and <see cref="GoogleModel.Gemini35LiveTranslatePreview"/>.
     /// </summary>
     public sealed class GoogleTranslationConfig
     {
@@ -150,5 +167,15 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google.Models
 
         /// <summary>Optional flag controlling whether speech already in the target language is echoed.</summary>
         public bool? EchoTargetLanguage { get; set; }
+
+        /// <summary>
+        /// On <see cref="GoogleModel.Gemini4LiveTranslate"/>, omits <c>speechConfig</c> when true (and no <see cref="GoogleVoiceSettings.VoiceId"/> is set)
+        /// so Google's instant voice replication mirrors each speaker's tone and pitch.
+        /// Set to false to force the fixed preset <see cref="GoogleVoiceSettings.Voice"/>.
+        /// </summary>
+        public bool UseInstantVoiceReplication { get; set; } = true;
+
+        /// <summary>Optional translation-guidance system instruction for <see cref="GoogleModel.Gemini4LiveTranslate"/>.</summary>
+        public string? Instructions { get; set; }
     }
 }

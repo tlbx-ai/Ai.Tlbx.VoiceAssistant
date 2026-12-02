@@ -78,18 +78,55 @@ internal static class ProviderUpdateTests
     public static async Task RunAsync()
     {
         Check((int)GoogleModel.Gemini31FlashLivePreview == 0 && (int)XaiVoiceModel.GrokVoiceLatest == 0, "Existing serialized enum values must remain stable");
-        Check(new GoogleVoiceSettings().Model == GoogleModel.Gemini38Live, "Google defaults to stable 3.8");
+        Check(new GoogleVoiceSettings().Model == GoogleModel.Gemini4Live, "Google defaults to Gemini 4 Live");
+        Check(GoogleModel.Gemini4Live.ToApiString() == "models/gemini-4-live", "Gemini 4 Live model ID");
+        Check(GoogleModel.Gemini4LiveTranslate.ToApiString() == "models/gemini-4-live-translate", "Gemini 4 Live Translate model ID");
         Check(GoogleModel.Gemini38LiveExtendedThinking.ToApiString() == "models/gemini-3.8-live-extended-thinking", "Extended Thinking model ID");
         Check(GoogleModel.Gemini35TranscribeLive.ToApiString() == "models/gemini-3.5-transcribe-live", "Gemini 3.5 Transcribe Live model ID");
         Check(GoogleModel.Gemini35LiveTranslatePreview.ToApiString() == "models/gemini-3.5-live-translate-preview", "Gemini 3.5 Live Translate model ID");
         Check(XaiVoiceModel.GrokVoice30.ToApiString() == "grok-voice-3.0", "Current Grok model ID");
         Check(new XaiTranscriptionSettings().GetModelId() == "grok-voice-transcribe-2.0", "xAI STT defaults to grok-voice-transcribe-2.0");
-        Check(!GoogleModel.Gemini38Live.SupportsThinkingLevel() && GoogleModel.Gemini38LiveExtendedThinking.SupportsThinkingLevel(), "Distinct 3.8 thinking capabilities");
+        Check(GoogleModel.Gemini4Live.SupportsThinkingLevel() && !GoogleModel.Gemini38Live.SupportsThinkingLevel() && GoogleModel.Gemini38LiveExtendedThinking.SupportsThinkingLevel(), "Distinct thinking capabilities");
         var validateGoogle = typeof(GoogleVoiceProvider).GetMethod("ValidateSettings", BindingFlags.Static | BindingFlags.NonPublic)!;
+        try { validateGoogle.Invoke(null, [new GoogleVoiceSettings { Model = GoogleModel.Gemini4LiveTranslate }]); throw new Exception("Expected missing translation target error"); }
+        catch (TargetInvocationException ex) when (ex.InnerException is ArgumentException) { }
         try { validateGoogle.Invoke(null, [new GoogleVoiceSettings { Model = GoogleModel.Gemini35LiveTranslatePreview }]); throw new Exception("Expected missing translation target error"); }
         catch (TargetInvocationException ex) when (ex.InnerException is ArgumentException) { }
+        try { validateGoogle.Invoke(null, [new GoogleVoiceSettings { Model = GoogleModel.Gemini4Live, Thinking = new() { Budget = 512 } }]); throw new Exception("Expected rejected thinking budget on Gemini 4 Live"); }
+        catch (TargetInvocationException ex) when (ex.InnerException is ArgumentException) { }
+        try { validateGoogle.Invoke(null, [new GoogleVoiceSettings { Model = GoogleModel.Gemini38Live, ProactiveVideo = true }]); throw new Exception("Expected rejected ProactiveVideo on Gemini 3.8 Live"); }
+        catch (TargetInvocationException ex) when (ex.InnerException is ArgumentException) { }
+        validateGoogle.Invoke(null, [new GoogleVoiceSettings { Model = GoogleModel.Gemini4Live, Thinking = new() { Level = SessionThinkingLevel.Minimal }, ProactiveVideo = true, VoiceId = "Kore" }]);
+        validateGoogle.Invoke(null, [new GoogleVoiceSettings { Model = GoogleModel.Gemini4Live, Thinking = new() { Level = SessionThinkingLevel.High, IncludeThoughts = true } }]);
+        validateGoogle.Invoke(null, [new GoogleVoiceSettings { Model = GoogleModel.Gemini4LiveTranslate, TranslationConfig = new() { TargetLanguageCode = "de", EchoTargetLanguage = true, Instructions = "Use formal German." } }]);
         validateGoogle.Invoke(null, [new GoogleVoiceSettings { Model = GoogleModel.Gemini35LiveTranslatePreview, TranslationConfig = new() { TargetLanguageCode = "en" } }]);
         validateGoogle.Invoke(null, [new GoogleVoiceSettings { Model = GoogleModel.Gemini35TranscribeLive, TranscriptionConfig = new() { LanguageCodes = ["de-DE"], CustomVocabulary = ["TLBX"] } }]);
+        var contextJson = JsonSerializer.Serialize(new Ai.Tlbx.VoiceAssistant.Provider.Google.Protocol.ContextUpdateMessage
+        {
+            ContextUpdate = new()
+            {
+                SystemInstruction = new() { Parts = [new() { Text = "Updated prompt" }] },
+                Tools = new() { Tools = [] }
+            }
+        }, Ai.Tlbx.VoiceAssistant.Provider.Google.Protocol.GoogleJsonContext.Default.ContextUpdateMessage);
+        Check(contextJson.Contains("\"contextUpdate\"", StringComparison.Ordinal) && contextJson.Contains("\"Updated prompt\"", StringComparison.Ordinal), "Gemini 4 Live contextUpdate serialization");
+        var translateSetupJson = JsonSerializer.Serialize(new Ai.Tlbx.VoiceAssistant.Provider.Google.Protocol.SetupMessage
+        {
+            Setup = new()
+            {
+                Model = GoogleModel.Gemini4LiveTranslate.ToApiString(),
+                GenerationConfig = new()
+                {
+                    ResponseModalities = ["AUDIO"],
+                    TranslationConfig = new() { TargetLanguageCode = "en", EchoTargetLanguage = true }
+                }
+            }
+        }, Ai.Tlbx.VoiceAssistant.Provider.Google.Protocol.GoogleJsonContext.Default.SetupMessage);
+        using (var translateDoc = JsonDocument.Parse(translateSetupJson))
+        {
+            var gen = translateDoc.RootElement.GetProperty("setup").GetProperty("generationConfig");
+            Check(gen.GetProperty("translationConfig").GetProperty("targetLanguageCode").GetString() == "en", "translationConfig nests under setup.generationConfig");
+        }
         VerifyCosts();
         await VerifyAsyncGoogleToolsAsync();
         Console.WriteLine("Provider updates passed: model IDs, stable enums, background tools, interaction status, cumulative/duplicate billing and modality/cache prices.");
@@ -130,6 +167,8 @@ internal static class ProviderUpdateTests
         Check(VoiceCostCalculator.GetRates(new() { ProviderId = "openai", ModelId = "gpt-6.2-astra", ReportedInputTokens = 300000 })?.TextInput == 16m, "GPT-6.2 Astra long-context rate");
         Check(VoiceCostCalculator.GetRates(new() { ProviderId = "openai", ModelId = "gpt-6.2-astra", ServiceTier = "fast" })?.TextOutput == 80m, "GPT-6.2 Astra fast rate");
         Check(VoiceCostCalculator.GetRates(new() { ProviderId = "xai", ModelId = "grok-voice-transcribe-2.0" })?.InputAudioMinute == .20m / 60, "xAI STT 2.0 streaming rate");
+        Check(VoiceCostCalculator.GetRates(new() { ProviderId = "google", ModelId = "models/gemini-4-live" })?.AudioOutput == 12m, "Gemini 4 Live audio output rate");
+        Check(VoiceCostCalculator.GetRates(new() { ProviderId = "google", ModelId = "models/gemini-4-live-translate" })?.AudioOutput == 21m, "Gemini 4 Live Translate audio output rate");
         Check(VoiceCostCalculator.GetRates(new() { ProviderId = "google", ModelId = "models/gemini-3.5-transcribe-live" })?.AudioInput == 3.5m, "Gemini 3.5 Transcribe Live audio rate");
         Check(VoiceCostCalculator.GetRates(new() { ProviderId = "google", ModelId = "models/gemini-3.5-live-translate-preview" })?.AudioOutput == 21m, "Gemini 3.5 Live Translate audio rate");
         Check(VoiceCostCalculator.GetRates(new() { ProviderId = "mistral", ModelId = "voxtral-mini-transcribe-realtime-3-0" })?.InputAudioMinute == .008m, "Mistral Voxtral Realtime STT rate");
@@ -172,6 +211,8 @@ internal static class ProviderUpdateTests
         await Receive("""{"toolCall":{"functionCalls":[{"id":"slow","name":"slow","args":{}}]}}""");
         await ((Task)typeof(GoogleVoiceProvider).GetField("_toolWork", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(provider)!).WaitAsync(TimeSpan.FromSeconds(3));
         Check(tool.Calls == 1, "Duplicate tool event cannot repeat an action");
+        await Receive("""{"serverContent":{"interactionStatus":"IN_PROGRESS"}}""");
+        Check(provider.InteractionStatus == "IN_PROGRESS", "Nested serverContent.interactionStatus forwarded");
         await Receive("""{"interactionStatus":"IDLE"}""");
         Check(provider.InteractionStatus == "IDLE", "Explicit idle forwarded");
     }

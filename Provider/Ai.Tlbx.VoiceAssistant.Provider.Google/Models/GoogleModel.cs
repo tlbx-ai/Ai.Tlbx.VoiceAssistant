@@ -4,10 +4,16 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google.Models
 {
     /// <summary>
     /// Supported Google Gemini Live API model identifiers.
-    /// Current defaults prefer <see cref="Gemini38Live"/>.
+    /// Current defaults prefer <see cref="Gemini4Live"/>.
     /// </summary>
     public enum GoogleModel
     {
+        /// <summary>Unified Gemini 4 Live real-time audio model with fast default responses, configurable thinking levels, extended voices, Proactive Video, and mid-session context updates.</summary>
+        Gemini4Live = 104,
+
+        /// <summary>Stable Gemini 4 Live Translate real-time speech-to-speech translation model across 70+ languages with instant voice replication.</summary>
+        Gemini4LiveTranslate = 105,
+
         /// <summary>Low-latency stable native audio with asynchronous function calling.</summary>
         Gemini38Live = 100,
 
@@ -81,6 +87,8 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google.Models
         {
             return model switch
             {
+                GoogleModel.Gemini4Live => "models/gemini-4-live",
+                GoogleModel.Gemini4LiveTranslate => "models/gemini-4-live-translate",
                 GoogleModel.Gemini38Live => "models/gemini-3.8-live",
                 GoogleModel.Gemini38LiveExtendedThinking => "models/gemini-3.8-live-extended-thinking",
                 GoogleModel.Gemini35TranscribeLive => "models/gemini-3.5-transcribe-live",

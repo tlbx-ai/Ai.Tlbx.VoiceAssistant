@@ -52,6 +52,9 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google.Protocol
     [JsonSerializable(typeof(HistoryConfig))]
     [JsonSerializable(typeof(TranslationConfig))]
     [JsonSerializable(typeof(InputAudioTranscriptionConfig))]
+    [JsonSerializable(typeof(ContextUpdateMessage))]
+    [JsonSerializable(typeof(ContextUpdate))]
+    [JsonSerializable(typeof(ContextUpdateTools))]
     [JsonSerializable(typeof(EmptyObject))]
     [JsonSerializable(typeof(JsonElement))]
     [JsonSourceGenerationOptions(

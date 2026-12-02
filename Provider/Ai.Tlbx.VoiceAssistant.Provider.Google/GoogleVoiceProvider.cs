@@ -356,8 +356,60 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google
             }
         }
 
+        /// <summary>
+        /// Updates system instructions and/or active tools mid-session on <see cref="GoogleModel.Gemini4Live"/> without reconnecting.
+        /// </summary>
+        public async Task SendContextUpdateAsync(string? instructions = null, IReadOnlyList<IVoiceTool>? tools = null)
+        {
+            if (!IsConnected || _settings == null)
+            {
+                throw new InvalidOperationException("Google Live session is not connected.");
+            }
+
+            if (_settings.Model != GoogleModel.Gemini4Live)
+            {
+                throw new NotSupportedException("Mid-session contextUpdate requires Gemini4Live.");
+            }
+
+            if (instructions == null && tools == null)
+            {
+                return;
+            }
+
+            var update = new ContextUpdate();
+            if (instructions != null)
+            {
+                _settings.Instructions = instructions;
+                update.SystemInstruction = new SystemInstruction
+                {
+                    Parts = new List<Part> { new Part { Text = instructions } }
+                };
+            }
+
+            if (tools != null)
+            {
+                _settings.Tools = tools.ToList();
+                update.Tools = new ContextUpdateTools
+                {
+                    Tools = ConvertToolsToGoogleFormat(_settings.Tools)
+                };
+            }
+
+            await SendMessageAsync(new ContextUpdateMessage { ContextUpdate = update });
+            _logAction(LogLevel.Info, "Sent Gemini 4 Live contextUpdate");
+        }
+
         private static void ValidateSettings(GoogleVoiceSettings settings)
         {
+            if (settings.Model == GoogleModel.Gemini4Live)
+            {
+                if (settings.ResponseModality != "AUDIO") throw new ArgumentException("Gemini 4 Live requires AUDIO; enable output transcription for text.");
+                if (settings.Thinking.Budget.HasValue) throw new ArgumentException("Gemini 4 Live uses Thinking.Level (minimal, low, medium, high), not token budgets.");
+            }
+            if (settings.ProactiveVideo && settings.Model != GoogleModel.Gemini4Live)
+            {
+                throw new ArgumentException("ProactiveVideo requires Gemini 4 Live.");
+            }
             if (settings.Model is GoogleModel.Gemini38Live or GoogleModel.Gemini38LiveExtendedThinking)
             {
                 if (settings.ResponseModality != "AUDIO") throw new ArgumentException("Gemini 3.8 Live requires AUDIO; enable output transcription for text.");
@@ -367,10 +419,10 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google
                     (settings.Thinking.Level == SessionThinkingLevel.Minimal || settings.Thinking.Budget.HasValue))
                     throw new ArgumentException("Extended Thinking supports low, medium or high thinking levels, not minimal or token budgets.");
             }
-            if (settings.Model == GoogleModel.Gemini35LiveTranslatePreview &&
+            if (settings.Model is GoogleModel.Gemini4LiveTranslate or GoogleModel.Gemini35LiveTranslatePreview &&
                 string.IsNullOrWhiteSpace(settings.TranslationConfig?.TargetLanguageCode))
             {
-                throw new ArgumentException("Gemini 3.5 Live Translate requires TranslationConfig.TargetLanguageCode.");
+                throw new ArgumentException("Gemini Live Translate requires TranslationConfig.TargetLanguageCode.");
             }
             if (!settings.VoiceActivityDetection.AutomaticDetection)
             {
@@ -424,8 +476,53 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google
             var voiceName = _settings.Voice.ToString();
 
             var isTranscribeLive = _settings.Model == GoogleModel.Gemini35TranscribeLive;
-            var isTranslateLive = _settings.Model == GoogleModel.Gemini35LiveTranslatePreview;
+            var isTranslateLive = _settings.Model is GoogleModel.Gemini4LiveTranslate or GoogleModel.Gemini35LiveTranslatePreview;
             var responseModality = isTranscribeLive ? "TEXT" : _settings.ResponseModality;
+
+            var useInstantVoiceReplication = _settings.Model == GoogleModel.Gemini4LiveTranslate &&
+                string.IsNullOrWhiteSpace(_settings.VoiceId) &&
+                (_settings.TranslationConfig?.UseInstantVoiceReplication ?? true);
+
+            SpeechConfig? speechConfig = null;
+            if (!isTranscribeLive && !useInstantVoiceReplication)
+            {
+                speechConfig = new SpeechConfig
+                {
+                    VoiceConfig = !string.IsNullOrWhiteSpace(_settings.VoiceId)
+                        ? new VoiceConfig { Voice = _settings.VoiceId }
+                        : new VoiceConfig
+                        {
+                            PrebuiltVoiceConfig = new PrebuiltVoiceConfig
+                            {
+                                VoiceName = voiceName
+                            }
+                        },
+                    LanguageCode = _settings.LanguageCode
+                };
+            }
+
+            SystemInstruction? systemInstruction = null;
+            if (!isTranscribeLive && !isTranslateLive)
+            {
+                systemInstruction = new SystemInstruction
+                {
+                    Parts = new List<Part>
+                    {
+                        new Part { Text = _settings.Instructions }
+                    }
+                };
+            }
+            else if (_settings.Model == GoogleModel.Gemini4LiveTranslate &&
+                !string.IsNullOrWhiteSpace(_settings.TranslationConfig?.Instructions))
+            {
+                systemInstruction = new SystemInstruction
+                {
+                    Parts = new List<Part>
+                    {
+                        new Part { Text = _settings.TranslationConfig.Instructions }
+                    }
+                };
+            }
 
             object? inputAudioTranscription = null;
             if (isTranscribeLive || _settings.TranscriptionConfig.EnableInputTranscription)
@@ -451,37 +548,28 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google
                     {
                         ResponseModalities = new List<string> { responseModality },
                         ThinkingConfig = BuildThinkingConfig(_settings),
-                        SpeechConfig = isTranscribeLive ? null : new SpeechConfig
-                        {
-                            VoiceConfig = new VoiceConfig
+                        TranslationConfig = isTranslateLive && _settings.TranslationConfig != null
+                            ? new TranslationConfig
                             {
-                                PrebuiltVoiceConfig = new PrebuiltVoiceConfig
-                                {
-                                    VoiceName = voiceName
-                                }
-                            },
-                            LanguageCode = _settings.LanguageCode
-                        },
+                                TargetLanguageCode = _settings.TranslationConfig.TargetLanguageCode,
+                                EchoTargetLanguage = _settings.TranslationConfig.EchoTargetLanguage
+                            }
+                            : null,
+                        SpeechConfig = speechConfig,
                         Temperature = _settings.Temperature,
                         TopP = _settings.TopP,
                         TopK = _settings.TopK,
                         MaxOutputTokens = _settings.MaxTokens
                     },
-                    SystemInstruction = isTranscribeLive || isTranslateLive ? null : new SystemInstruction
-                    {
-                        Parts = new List<Part>
-                        {
-                            new Part { Text = _settings.Instructions }
-                        }
-                    },
+                    SystemInstruction = systemInstruction,
                     Tools = !isTranscribeLive && !isTranslateLive && _settings.Tools.Count > 0 ? ConvertToolsToGoogleFormat() : null,
                     InputAudioTranscription = inputAudioTranscription,
                     OutputAudioTranscription = !isTranscribeLive && _settings.TranscriptionConfig.EnableOutputTranscription ? new EmptyObject() : null,
-                    TranslationConfig = isTranslateLive && _settings.TranslationConfig != null
-                        ? new TranslationConfig
+                    Proactivity = _settings.ProactiveAudio || _settings.ProactiveVideo
+                        ? new ProactivityConfig
                         {
-                            TargetLanguageCode = _settings.TranslationConfig.TargetLanguageCode,
-                            EchoTargetLanguage = _settings.TranslationConfig.EchoTargetLanguage
+                            ProactiveAudio = _settings.ProactiveAudio ? true : null,
+                            ProactiveVideo = _settings.ProactiveVideo ? true : null
                         }
                         : null,
                     RealtimeInputConfig = new RealtimeInputConfig
@@ -495,7 +583,7 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google
                             Disabled = false
                         } : new Protocol.AutomaticActivityDetection { Disabled = true },
                         ActivityHandling = _settings.VoiceActivityDetection.ActivityHandling.ToApiString(),
-                        TurnCoverage = _settings.Model is GoogleModel.Gemini38Live or GoogleModel.Gemini38LiveExtendedThinking
+                        TurnCoverage = _settings.Model is GoogleModel.Gemini4Live or GoogleModel.Gemini38Live or GoogleModel.Gemini38LiveExtendedThinking
                             ? "TURN_INCLUDES_AUDIO_ACTIVITY_AND_ALL_VIDEO" : "TURN_INCLUDES_ALL_INPUT"
                     },
                     ContextWindowCompression = _settings.AutomaticContextCompression
@@ -536,16 +624,17 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google
             }
         }
 
-        private List<Tool> ConvertToolsToGoogleFormat()
+        private List<Tool> ConvertToolsToGoogleFormat(IReadOnlyList<IVoiceTool>? overrideTools = null)
         {
-            if (_settings?.Tools == null || _settings.Tools.Count == 0)
+            var tools = overrideTools ?? _settings?.Tools;
+            if (tools == null || tools.Count == 0)
                 return new List<Tool>();
 
-            var functionDeclarations = _settings.Tools.Select(tool =>
+            var functionDeclarations = tools.Select(tool =>
             {
                 var schema = ToolSchemaInferrer.InferSchema(tool.ArgsType);
                 var declaration = (FunctionDeclaration)_toolTranslator.TranslateToolDefinition(tool, schema);
-                if (_settings.Model is GoogleModel.Gemini38Live or GoogleModel.Gemini38LiveExtendedThinking)
+                if (_settings?.Model is GoogleModel.Gemini4Live or GoogleModel.Gemini38Live or GoogleModel.Gemini38LiveExtendedThinking)
                     declaration.Behavior = "NON_BLOCKING";
                 return declaration;
             }).ToList();
@@ -603,6 +692,9 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google
 
         private Task SendMessageAsync(ToolResponseMessage message) =>
             SendJsonAsync(JsonSerializer.Serialize(message, GoogleJsonContext.Default.ToolResponseMessage), nameof(ToolResponseMessage));
+
+        private Task SendMessageAsync(ContextUpdateMessage message) =>
+            SendJsonAsync(JsonSerializer.Serialize(message, GoogleJsonContext.Default.ContextUpdateMessage), nameof(ContextUpdateMessage));
 
         private async Task SendJsonAsync(string json, string? messageType)
         {
@@ -753,7 +845,7 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google
                 if (root.TryGetProperty("toolCall", out var toolCall))
                 {
                     FlushUserTranscript();
-                    if (_settings?.Model is GoogleModel.Gemini38Live or GoogleModel.Gemini38LiveExtendedThinking)
+                    if (_settings?.Model is GoogleModel.Gemini4Live or GoogleModel.Gemini38Live or GoogleModel.Gemini38LiveExtendedThinking)
                     {
                         var snapshot = toolCall.Clone();
                         var previous = _toolWork;
@@ -795,6 +887,12 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google
 
         private async Task HandleServerContent(JsonElement serverContent)
         {
+            if (serverContent.TryGetProperty("interactionStatus", out var interaction) || serverContent.TryGetProperty("interaction_status", out interaction))
+            {
+                InteractionStatus = interaction.GetString();
+                if (InteractionStatus != null) OnInteractionStatusChanged?.Invoke(InteractionStatus);
+            }
+
             if (serverContent.TryGetProperty("generationComplete", out var generationComplete) && generationComplete.GetBoolean())
             {
                 _logAction(LogLevel.Info, "[GENERATION] Model generation complete; playback may still be draining");

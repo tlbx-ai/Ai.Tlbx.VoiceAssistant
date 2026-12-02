@@ -46,7 +46,7 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google.Extensions
             {
                 Instructions = instructions,
                 Voice = voice,
-                Model = GoogleModel.Gemini38Live,
+                Model = GoogleModel.Gemini4Live,
                 ResponseModality = "AUDIO",
                 LanguageCode = languageCode,
                 VoiceActivityDetection = new VoiceActivityDetection

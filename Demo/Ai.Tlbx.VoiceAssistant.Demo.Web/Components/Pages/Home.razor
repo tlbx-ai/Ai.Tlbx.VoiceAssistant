@@ -1069,7 +1069,7 @@
             availableVoices = Enum.GetValues<GoogleVoice>().Select(v => v.ToString()).ToList();
             _currentVoiceString = "Aoede";
             availableModels = GetEnumOptions<GoogleModel>(includeObsolete: true);
-            _currentModelString = nameof(GoogleModel.Gemini38Live);
+            _currentModelString = nameof(GoogleModel.Gemini4Live);
         }
         else if (_selectedProviderString == "xAI")
         {
@@ -1409,7 +1409,7 @@
     {
         return Enum.TryParse<GoogleModel>(_currentModelString, out var model)
             ? model
-            : GoogleModel.Gemini38Live;
+            : GoogleModel.Gemini4Live;
     }
 
     private OpenAiRealtimeModel GetSelectedOpenAiModelOrDefault()
@@ -1718,7 +1718,7 @@
 
                 if (!Enum.TryParse<GoogleModel>(_currentModelString, out var googleModel))
                 {
-                    googleModel = GoogleModel.Gemini38Live;
+                    googleModel = GoogleModel.Gemini4Live;
                 }
 
                 settings = new GoogleVoiceSettings
