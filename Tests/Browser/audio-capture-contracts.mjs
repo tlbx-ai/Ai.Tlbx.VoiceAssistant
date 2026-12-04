@@ -168,3 +168,31 @@ assert.equal(actualStopped, false);
 stopContext.tailAck();
 assert.equal(await stopContext.stopResult, true, 'worklet and .NET acknowledgments both required');
 console.log('Browser audio capture: ordered delivery, final-block acknowledgment, bounded failure/queue and worklet flush passed.');
+
+// Synthetic 48 kHz -> 16 kHz anti-aliasing test: 1 kHz speech tone preserved, 14 kHz out-of-band tone attenuated.
+{
+    context.sampleRate = 48000;
+    const measureRms = (freq) => {
+        const rec = new Recorder({ processorOptions: { targetSampleRate: 16000 } });
+        const samples = [];
+        onWorkletEvent = ev => { if (ev.audioData) samples.push(...ev.audioData); };
+        const total = 48000 / 2; // 500 ms
+        const block = new Float32Array(128);
+        for (let offset = 0; offset < total; offset += 128) {
+            const len = Math.min(128, total - offset);
+            for (let i = 0; i < len; i++) block[i] = 0.5 * Math.sin(2 * Math.PI * freq * (offset + i) / 48000);
+            rec.process([[block.subarray(0, len)]], []);
+        }
+        rec.port.onmessage({ data: { command: 'stop' } });
+        // Skip first 50 ms filter settle, compute RMS
+        let sumSq = 0, n = 0;
+        for (let i = 800; i < samples.length; i++) { const v = samples[i] / 32768; sumSq += v * v; n++; }
+        return Math.sqrt(sumSq / n);
+    };
+    const passBandRms = measureRms(1000);
+    const stopBandRms = measureRms(14000);
+    const attenuationDb = 20 * Math.log10(passBandRms / Math.max(stopBandRms, 1e-9));
+    assert.ok(passBandRms > 0.30, `1 kHz speech tone must pass cleanly (RMS ${passBandRms.toFixed(3)})`);
+    assert.ok(attenuationDb > 12, `2nd-order Butterworth must attenuate 14 kHz alias energy by >12 dB (got ${attenuationDb.toFixed(1)} dB)`);
+    console.log(`Synthetic capture anti-aliasing passed: 1 kHz RMS ${passBandRms.toFixed(3)}, 14 kHz attenuation ${attenuationDb.toFixed(1)} dB.`);
+}

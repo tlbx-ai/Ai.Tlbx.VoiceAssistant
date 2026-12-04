@@ -37,7 +37,13 @@ public sealed record OpenAiLiveBackendContext(
             throw new OpenAiLiveContextChangedException();
     }
     private static string Relevant(JsonArray transcript) => new JsonArray(transcript
-        .Where(item => item?["role"]?.GetValue<string>() != "assistant")
+        .Where(item =>
+        {
+            if (item is not JsonObject obj) return false;
+            if (obj["role"]?.GetValue<string>() == "assistant") return false;
+            if (obj["visual_input"] != null) return true;
+            return !string.IsNullOrWhiteSpace(obj["text"]?.GetValue<string>());
+        })
         .Select(item => item?.DeepClone()).ToArray()).ToJsonString();
 
     /// <summary>Execute a registered, application-authorized tool through the shared action journal. Checks

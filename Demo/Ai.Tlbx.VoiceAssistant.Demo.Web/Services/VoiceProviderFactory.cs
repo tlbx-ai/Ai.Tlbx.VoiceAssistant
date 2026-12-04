@@ -16,7 +16,9 @@ namespace Ai.Tlbx.VoiceAssistant.Demo.Web.Services
         Google,
         XAi,
         OpenAiTranscription,
-        Mistral
+        XAiTranscription,
+        Mistral,
+        MistralRealtimeTranscription
     }
 
     public interface IVoiceProviderFactory
@@ -51,11 +53,15 @@ namespace Ai.Tlbx.VoiceAssistant.Demo.Web.Services
                     Environment.GetEnvironmentVariable("XAI_API_KEY"), logAction),
                 VoiceProviderType.OpenAiTranscription => new OpenAiTranscriptionProvider(
                     _serviceProvider.GetRequiredService<DemoOpenAiCredentials>().ApiKey, logAction: logAction),
+                VoiceProviderType.XAiTranscription => new XaiTranscriptionProvider(
+                    Environment.GetEnvironmentVariable("XAI_API_KEY"), logAction),
                 VoiceProviderType.Mistral => new Provider.Mistral.MistralVoiceProvider(
                     _serviceProvider.GetRequiredService<Provider.Mistral.MistralAudioClient>(), (level, message) => {
                         logAction?.Invoke(level, message);
                         if (level == LogLevel.Error) Console.Error.WriteLine(message);
                     }),
+                VoiceProviderType.MistralRealtimeTranscription => new Provider.Mistral.MistralRealtimeTranscriptionProvider(
+                    Environment.GetEnvironmentVariable("MISTRAL_API_KEY"), logAction),
                 _ => throw new ArgumentException($"Unknown provider type: {providerType}", nameof(providerType))
             };
         }

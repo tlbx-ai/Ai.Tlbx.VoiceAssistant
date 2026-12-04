@@ -111,9 +111,9 @@ Assert(Enum.GetValues<XaiVoice>().Length == 28, "xAI voice roster");
 Assert(new OpenAiVoiceSettings().Model == OpenAiRealtimeModel.GptRealtime21, "OpenAI default model");
 Assert(new OpenAiVoiceSettings().Voice == OpenAiVoice.Marin, "OpenAI default voice");
 Assert(new OpenAiVoiceSettings().ReasoningEffort == SessionReasoningEffort.Low, "OpenAI low-latency reasoning default");
-Assert(new OpenAiVoiceSettings().TurnDetection.SilenceDurationMs == 200, "OpenAI low-latency VAD default");
-Assert(new OpenAiVoiceSettings().Eagerness == Eagerness.high, "OpenAI low-latency semantic VAD default");
-Assert(ServiceCollectionExtensions.CreateDefaultOpenAiSettings().TurnDetection.SilenceDurationMs == 200, "OpenAI DI VAD default matches settings default");
+Assert(new OpenAiVoiceSettings().TurnDetection.SilenceDurationMs == 500, "OpenAI balanced VAD default");
+Assert(new OpenAiVoiceSettings().Eagerness == Eagerness.medium, "OpenAI balanced semantic VAD default");
+Assert(ServiceCollectionExtensions.CreateDefaultOpenAiSettings().TurnDetection.SilenceDurationMs == 500, "OpenAI DI VAD default matches settings default");
 VerifyVadThresholdConvenienceApi();
 await ProxyConfigurationTests.RunAsync();
 Assert(OpenAiRealtimeModel.GptRealtime21.ToApiString() == "gpt-realtime-2.1", "OpenAI 2.1 model id");
@@ -578,7 +578,7 @@ static void VerifyOpenAiTurnDetectionPolicy()
     var serverVadSettings = new OpenAiVoiceSettings { VadThreshold = 0.77 };
     var serverVad = Build(serverVadSettings);
     Assert(serverVad.Eagerness is null, "OpenAI server VAD omits semantic eagerness");
-    Assert(serverVad.SilenceDurationMs == 200 && serverVad.Threshold == 0.77, "OpenAI server VAD carries directly configured threshold");
+    Assert(serverVad.SilenceDurationMs == 500 && serverVad.Threshold == 0.77, "OpenAI server VAD carries directly configured threshold");
 
     var semanticVad = Build(new OpenAiVoiceSettings
     {
@@ -671,8 +671,8 @@ static void VerifyLowLatencyPlaybackPolicy()
         "Hardware",
         "Ai.Tlbx.VoiceAssistant.Hardware.Windows",
         "WindowsAudioHardware.cs"));
-    Assert(windowsAudioHardware.Contains("PlaybackLatencyMilliseconds = 50", StringComparison.Ordinal),
-        "Windows playback uses a low-latency output buffer");
+    Assert(windowsAudioHardware.Contains("PlaybackLatencyMilliseconds = 90", StringComparison.Ordinal),
+        "Windows playback uses a jitter-tolerant low-latency output buffer");
     Assert(windowsAudioHardware.Contains("RecordingBufferMilliseconds = 20", StringComparison.Ordinal),
         "Windows microphone uses 20 ms realtime packets");
 

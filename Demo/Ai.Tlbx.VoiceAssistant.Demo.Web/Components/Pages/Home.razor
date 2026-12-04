@@ -228,10 +228,86 @@
 
                                     @if (_selectedProviderString == "Google")
                                     {
+                                        @if (SelectedGoogleModel is GoogleModel.Gemini4Live or GoogleModel.Gemini4LiveTranslate)
+                                        {
+                                            <div class="rounded-md border border-gray-200 bg-gray-50 p-3 space-y-2">
+                                                <div>
+                                                    <label for="google-voice-id" class="block text-xs font-medium text-gray-700 mb-1">Extended Voice ID (optional)</label>
+                                                    <input id="google-voice-id" type="text"
+                                                           placeholder="e.g. Kore, voice_..., or leave empty"
+                                                           class="w-full p-2 border border-gray-300 rounded-md text-sm"
+                                                           @bind="_googleVoiceId"
+                                                           disabled="@_isBusy" />
+                                                    <p class="mt-1 text-xs text-gray-500">Gemini 4 Live supports 2,000+ preset voices and replicated voice IDs. Leave empty to use the Voice selector@(SelectedGoogleModel == GoogleModel.Gemini4LiveTranslate ? " (or instant voice replication)" : "").</p>
+                                                </div>
+                                                @if (SelectedGoogleModel == GoogleModel.Gemini4Live)
+                                                {
+                                                    <label class="flex items-center gap-2 text-xs text-gray-700">
+                                                        <input id="google-proactive-video" type="checkbox"
+                                                               class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                                                               @bind="_googleProactiveVideo"
+                                                               disabled="@_isBusy" />
+                                                        <span>Proactive Video (speak unprompted on visual changes)</span>
+                                                    </label>
+                                                }
+                                            </div>
+                                        }
+
+                                        @if (SelectedGoogleModelIsTranslate)
+                                        {
+                                            <div class="rounded-md border border-blue-200 bg-blue-50 p-3 space-y-2">
+                                                <div class="text-xs font-medium text-blue-900">Google Live Translation</div>
+                                                <div>
+                                                    <label for="google-translate-target" class="block text-xs font-medium text-gray-700 mb-1">Target language</label>
+                                                    <select id="google-translate-target" class="w-full p-2 border border-gray-300 rounded-md text-sm bg-white"
+                                                            @bind="_googleTranslateTargetLanguage"
+                                                            disabled="@_isBusy">
+                                                        <option value="en">English (en)</option>
+                                                        <option value="de">Deutsch (de)</option>
+                                                        <option value="es">Español (es)</option>
+                                                        <option value="fr">Français (fr)</option>
+                                                        <option value="pl">Polski (pl)</option>
+                                                        <option value="it">Italiano (it)</option>
+                                                        <option value="pt">Português (pt)</option>
+                                                        <option value="nl">Nederlands (nl)</option>
+                                                        <option value="ja">日本語 (ja)</option>
+                                                        <option value="ko">한국어 (ko)</option>
+                                                    </select>
+                                                </div>
+                                                <label class="flex items-center gap-2 text-xs text-gray-700">
+                                                    <input id="google-translate-echo" type="checkbox"
+                                                           class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                                                           @bind="_googleTranslateEchoTarget"
+                                                           disabled="@_isBusy" />
+                                                    <span>Echo speech already in target language</span>
+                                                </label>
+                                                @if (SelectedGoogleModel == GoogleModel.Gemini4LiveTranslate)
+                                                {
+                                                    <label class="flex items-center gap-2 text-xs text-gray-700">
+                                                        <input id="google-translate-replication" type="checkbox"
+                                                               class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                                                               @bind="_googleTranslateInstantVoiceReplication"
+                                                               disabled="@_isBusy" />
+                                                        <span>Instant voice replication (mirror speaker voice)</span>
+                                                    </label>
+                                                    <div>
+                                                        <label for="google-translate-instructions" class="block text-xs font-medium text-gray-700 mb-1">Translation guidance (optional)</label>
+                                                        <input id="google-translate-instructions" type="text"
+                                                               placeholder="e.g. Use formal address, keep product names"
+                                                               class="w-full p-2 border border-gray-300 rounded-md text-sm bg-white"
+                                                               @bind="_googleTranslateInstructions"
+                                                               disabled="@_isBusy" />
+                                                    </div>
+                                                }
+                                            </div>
+                                        }
+
+                                        @if (!SelectedGoogleModelIsTranslate && SelectedGoogleModel != GoogleModel.Gemini35TranscribeLive)
+                                        {
                                         <div class="rounded-md border border-gray-200 bg-gray-50 p-3 space-y-3">
                                             <div>
                                                 <div class="text-xs font-medium text-gray-700">Thinking</div>
-                                                <p class="mt-1 text-xs text-gray-500">Gemini 3.1 Live uses thinking levels. Legacy Gemini 2.5 Live models use token budgets.</p>
+                                                <p class="mt-1 text-xs text-gray-500">Gemini 4 Live uses thinking levels (minimal = fast default; low/medium/high = background reasoning). Legacy Gemini 2.5 Live models use token budgets.</p>
                                             </div>
 
                                             <div>
@@ -271,6 +347,7 @@
                                             </label>
                                             <p class="text-xs text-gray-500">@GetGoogleThoughtSummariesHint()</p>
                                         </div>
+                                        }
                                     }
 
                                     <!-- Voice Speed -->
@@ -436,7 +513,7 @@
                             </div>
                             @if (showDebugMode && IsAgentHandoff)
                             {
-                                <HandoffDebugPanel LiveInstructions="@(string.IsNullOrEmpty(_sessionLiveInstructions) ? ActiveLiveInstructions : _sessionLiveInstructions)" Calls="@_handoffDebugCalls" VoiceEvents="@_voiceDebugEvents" />
+                                <HandoffDebugPanel LiveModelId="@_currentModelString" LiveInstructions="@(string.IsNullOrEmpty(_sessionLiveInstructions) ? ActiveLiveInstructions : _sessionLiveInstructions)" Calls="@_handoffDebugCalls" VoiceEvents="@_voiceDebugEvents" />
                             }
                         </div>
                     </div>
@@ -520,10 +597,24 @@
                                         </button>
                                     </div>
 
+                                    <!-- Provider Selection -->
+                                    <div>
+                                        <label for="transcription-provider" class="block text-xs font-medium text-gray-600 mb-1">Transcription Provider</label>
+                                        <select id="transcription-provider" class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500 text-sm"
+                                                value="@_transcriptionProviderString"
+                                                @onchange="OnTranscriptionProviderChanged"
+                                                disabled="@((voiceAssistant?.IsRecording ?? false) || _isPttRecording || _isPttProcessing)">
+                                            @foreach (var provider in _transcriptionProviders)
+                                            {
+                                                <option value="@provider">@provider</option>
+                                            }
+                                        </select>
+                                    </div>
+
                                     <!-- Model Selection -->
                                     <div>
                                         <label class="block text-xs font-medium text-gray-600 mb-1">Transcription Model</label>
-                                        <select class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500 text-sm"
+                                        <select id="transcription-model" class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500 text-sm"
                                                 value="@_transcriptionModelString"
                                                 @onchange="OnTranscriptionModelChanged"
                                                 disabled="@((voiceAssistant?.IsRecording ?? false) || _isPttRecording || _isPttProcessing)">
@@ -796,6 +887,7 @@
     private readonly List<ChatMessage> _liveMessages = new();
     private readonly HashSet<string> _liveDisplayedCalls = new();
     private readonly Dictionary<string, (int Index, double EndMs)> _liveTranscriptEntries = new();
+    private long _lastScrollTick;
     private bool _stopping;
     private string? _sessionError;
     private static readonly List<ModelOption> _thinkingLevels = GetEnumOptions<SessionThinkingLevel>();
@@ -825,10 +917,14 @@
         if (IsSipMode) return "The selected AI uses server audio over the SIP phone call.";
         return _selectedProviderString switch
         {
-            "OpenAI" when IsLiveModel => "Continuous GPT-Live conversation over WebRTC. Select Agent-Handoff to delegate complex work to GPT-6.1 Sol.",
-            "OpenAI" => "Choose GPT-Live 1 for continuous conversation, or a Realtime model for turn-based voice.",
+            "OpenAI" when IsLiveModel => "Continuous GPT-Live conversation over WebRTC (gpt-live-1.1 supports 38 voices). Select Agent-Handoff to delegate complex work to GPT-6.1 Sol.",
+            "OpenAI" => "Choose GPT-Live 1.1 for continuous conversation, or a Realtime model for turn-based voice.",
+            "Google" when SelectedGoogleModel == GoogleModel.Gemini4Live => "Gemini 4 Live: unified real-time audio with fast default mode, configurable thinking levels, 2,000+ voices, and Proactive Video.",
+            "Google" when SelectedGoogleModel == GoogleModel.Gemini4LiveTranslate => "Gemini 4 Live Translate: continuous speech-to-speech translation across 70+ languages with instant voice replication.",
+            "Google" when SelectedGoogleModel == GoogleModel.Gemini35LiveTranslatePreview => "Gemini 3.5 Live Translate Preview: continuous speech-to-speech translation over Gemini Live API.",
+            "Google" when SelectedGoogleModel == GoogleModel.Gemini35TranscribeLive => "Gemini 3.5 Transcribe Live: real-time streaming STT (also available in the Transcribe tab).",
             "xAI" => "Latest currently uses Grok Voice 3.0; pin GrokVoice30 for deterministic production rollout.",
-            "Mistral (OpenRouter)" => "Voxtral 3 · Fiona (voice_481) spricht Deutsch. Nach der Sprechpause: Transkription → GPT-6 Luna → TTS. Während der Antwort ist das Mikrofon pausiert.",
+            "Mistral (OpenRouter)" => "Voxtral 3 · Fiona (voice_481) spricht Deutsch. Nach der Sprechpause: Transkription → GPT-6 Luna → TTS. Während der Antwort ist das Mikrofon pausiert. (Voxtral Realtime STT ist im Tab Transcribe verfügbar.)",
             _ => "Obsolete models stay selectable here for manual compatibility checks."
         };
     }
@@ -848,10 +944,19 @@
     private string ReasoningEffortValue => sessionSettings.ReasoningEffort?.ToString() ?? string.Empty;
     private string ToolCallPreambleModeValue => sessionSettings.ToolCallPreambleMode.ToString();
     private string GoogleThinkingBudgetValue => sessionSettings.Thinking.Budget?.ToString() ?? string.Empty;
+    private GoogleModel SelectedGoogleModel => GetSelectedGoogleModelOrDefault();
+    private bool SelectedGoogleModelIsTranslate => SelectedGoogleModel is GoogleModel.Gemini4LiveTranslate or GoogleModel.Gemini35LiveTranslatePreview;
+    private string _googleVoiceId = string.Empty;
+    private bool _googleProactiveVideo;
+    private string _googleTranslateTargetLanguage = "en";
+    private bool _googleTranslateEchoTarget = true;
+    private bool _googleTranslateInstantVoiceReplication = true;
+    private string _googleTranslateInstructions = string.Empty;
+
     private bool SelectedOpenAiModelSupportsReasoningEffort => !IsLiveModel && GetSelectedOpenAiModelOrDefault().SupportsReasoningEffort();
-    private bool SelectedGoogleModelSupportsThinkingLevel => GetSelectedGoogleModelOrDefault().SupportsThinkingLevel();
-    private bool SelectedGoogleModelSupportsThinkingBudget => GetSelectedGoogleModelOrDefault().SupportsThinkingBudget();
-    private bool SelectedGoogleModelSupportsThoughtSummaries => GetSelectedGoogleModelOrDefault().SupportsThoughtSummaries();
+    private bool SelectedGoogleModelSupportsThinkingLevel => SelectedGoogleModel.SupportsThinkingLevel();
+    private bool SelectedGoogleModelSupportsThinkingBudget => SelectedGoogleModel.SupportsThinkingBudget();
+    private bool SelectedGoogleModelSupportsThoughtSummaries => SelectedGoogleModel.SupportsThoughtSummaries();
 
     // Transcription state
     private string _transcriptionCommittedText = string.Empty;
@@ -865,14 +970,22 @@
     private CancellationTokenSource? _pttLiveTranscriptionCts;
     private Task? _pttLiveTranscriptionTask;
     private OpenAiHttpLiveTranscriber? _pttLiveTranscriber;
+    private static readonly List<string> _transcriptionProviders = new() { "OpenAI", "xAI", "Google", "Mistral" };
+    private string _transcriptionProviderString = "OpenAI";
     private string _transcriptionModelString = nameof(OpenAiTranscriptionModel.GptLiveTranscribe);
     private bool _includeTranscriptionLogProbabilities = false;
-    private List<string> _transcriptionModels = GetSelectableEnumValues<OpenAiTranscriptionModel>()
-        .Select(v => v.ToString()).ToList();
+    private List<string> _transcriptionModels = GetTranscriptionModelsForProvider("OpenAI");
+    private static List<string> GetTranscriptionModelsForProvider(string provider) => provider switch
+    {
+        "xAI" => new() { XaiTranscriptionSettings.DefaultModelId, XaiTranscriptionSettings.LegacyModelId },
+        "Google" => new() { "gemini-3.5-transcribe-live" },
+        "Mistral" => new() { MistralRealtimeTranscriptionSettings.DefaultModelId },
+        _ => GetSelectableEnumValues<OpenAiTranscriptionModel>().Select(v => v.ToString()).ToList()
+    };
     private OpenAiTranscriptionModel SelectedTranscriptionModel => GetSelectedTranscriptionModelOrDefault();
-    private bool SelectedTranscriptionModelSupportsRealtime => SelectedTranscriptionModel.SupportsRealtimeTranscription();
-    private bool SelectedTranscriptionModelSupportsHttpStreaming => SelectedTranscriptionModel.SupportsHttpStreamingTranscription();
-    private bool SelectedTranscriptionModelSupportsLogProbabilities => SelectedTranscriptionModel.SupportsTranscriptionLogProbabilities();
+    private bool SelectedTranscriptionModelSupportsRealtime => _transcriptionProviderString != "OpenAI" || SelectedTranscriptionModel.SupportsRealtimeTranscription();
+    private bool SelectedTranscriptionModelSupportsHttpStreaming => _transcriptionProviderString == "OpenAI" && SelectedTranscriptionModel.SupportsHttpStreamingTranscription();
+    private bool SelectedTranscriptionModelSupportsLogProbabilities => _transcriptionProviderString == "OpenAI" && SelectedTranscriptionModel.SupportsTranscriptionLogProbabilities();
 
     private static List<TEnum> GetSelectableEnumValues<TEnum>() where TEnum : struct, Enum
     {
@@ -944,7 +1057,13 @@
         VoiceProviderType providerType;
         if (_activeTab == "transcribe")
         {
-            providerType = VoiceProviderType.OpenAiTranscription;
+            providerType = _transcriptionProviderString switch
+            {
+                "xAI" => VoiceProviderType.XAiTranscription,
+                "Google" => VoiceProviderType.Google,
+                "Mistral" => VoiceProviderType.MistralRealtimeTranscription,
+                _ => VoiceProviderType.OpenAiTranscription
+            };
         }
         else
         {
@@ -1005,7 +1124,12 @@
                         _liveMessages.Add(new ChatMessage(delta.Delta, delta.Role));
                     }
                     StateHasChanged();
-                    _ = ScrollToBottom();
+                    var now = Environment.TickCount64;
+                    if (now - _lastScrollTick >= 150)
+                    {
+                        _lastScrollTick = now;
+                        _ = ScrollToBottom();
+                    }
                 });
             };
             if (provider is OpenAiDirectLiveVoiceProvider browserLive)
@@ -1430,7 +1554,9 @@
     {
         if (SelectedGoogleModelSupportsThinkingLevel)
         {
-            return "Used by Gemini 3.1 Live and Gemini 3.8 Live Extended Thinking. Extended Thinking supports low, medium and high.";
+            return SelectedGoogleModel == GoogleModel.Gemini4Live
+                ? "Gemini 4 Live: omit or Minimal for fast default mode; Low, Medium, or High for background reasoning."
+                : "Used by Gemini 3.1 Live and Gemini 3.8 Live Extended Thinking. Extended Thinking supports low, medium and high.";
         }
 
         if (SelectedGoogleModelSupportsThinkingBudget)
@@ -1471,6 +1597,20 @@
 
     private string GetTranscriptionModelHint()
     {
+        if (_transcriptionProviderString == "xAI")
+        {
+            return _transcriptionModelString == XaiTranscriptionSettings.DefaultModelId
+                ? "xAI streaming STT 2.0 (wss://api.x.ai/v1/stt?model=grok-voice-transcribe-2.0) with Smart Turn and diarization. Use Stream."
+                : "Legacy xAI streaming STT 1.0 baseline. Use Stream.";
+        }
+        if (_transcriptionProviderString == "Google")
+        {
+            return "Google Gemini 3.5 Transcribe Live (models/gemini-3.5-transcribe-live) over Gemini Live API. Use Stream.";
+        }
+        if (_transcriptionProviderString == "Mistral")
+        {
+            return "Mistral Voxtral Mini Transcribe Realtime 3.0 (wss://api.mistral.ai/v1/audio/transcriptions/realtime, requires MISTRAL_API_KEY). Use Stream.";
+        }
 #pragma warning disable CS0618
         return SelectedTranscriptionModel switch
         {
@@ -1672,7 +1812,7 @@
                     InitialHistory = _liveMessages.Where(m => m.ToolCallId == null && m.Role is ChatMessage.UserRole or ChatMessage.AssistantRole).TakeLast(128).ToList(),
                     Responses = _liveBackendMode == "managed" ? backend : null,
                     ClientBackend = IsAgentHandoff
-                        ? new OpenAiLiveClientBackendOptions { Handler = HandoffBackend.RunAsync, ToolJournal = HandoffBackend.ToolJournal, Timeout = TimeSpan.FromMinutes(5) }
+                        ? new OpenAiLiveClientBackendOptions { Handler = HandoffBackend.RunAsync, ToolJournal = HandoffBackend.ToolJournal, Timeout = TimeSpan.FromMinutes(5), NewDelegationBehavior = OpenAiLiveDelegationBehavior.Supersede }
                         : _liveBackendMode == "client" ? new OpenAiLiveClientBackendOptions { Responses = backend } : null,
                     Tools = enabledTools.ToList()
                 };
@@ -1721,22 +1861,36 @@
                     googleModel = GoogleModel.Gemini4Live;
                 }
 
+                var isTranslate = googleModel is GoogleModel.Gemini4LiveTranslate or GoogleModel.Gemini35LiveTranslatePreview;
+                var isTranscribe = googleModel == GoogleModel.Gemini35TranscribeLive;
                 settings = new GoogleVoiceSettings
                 {
                     Instructions = instructions,
                     Voice = googleVoice,
+                    VoiceId = string.IsNullOrWhiteSpace(_googleVoiceId) ? null : _googleVoiceId.Trim(),
+                    ProactiveVideo = googleModel == GoogleModel.Gemini4Live && _googleProactiveVideo,
                     TalkingSpeed = currentVoiceSpeed,
                     Model = googleModel,
                     ReasoningEffort = sessionSettings.ReasoningEffort,
                     ToolCallPreambleMode = sessionSettings.ToolCallPreambleMode,
-                    Thinking = sessionSettings.Thinking,
-                    ResponseModality = "AUDIO",
-                    LanguageCode = "de-DE", // Set to German - change to "en-US" for English or null for auto-detect
-                    Tools = enabledTools.ToList(),
+                    Thinking = isTranslate || isTranscribe ? new SessionThinkingConfig() : sessionSettings.Thinking,
+                    ResponseModality = isTranscribe ? "TEXT" : "AUDIO",
+                    LanguageCode = isTranslate ? null : "de-DE",
+                    Tools = isTranslate || isTranscribe ? new List<IVoiceTool>() : enabledTools.ToList(),
+                    TranslationConfig = isTranslate
+                        ? new GoogleTranslationConfig
+                        {
+                            TargetLanguageCode = _googleTranslateTargetLanguage,
+                            EchoTargetLanguage = _googleTranslateEchoTarget,
+                            UseInstantVoiceReplication = _googleTranslateInstantVoiceReplication,
+                            Instructions = string.IsNullOrWhiteSpace(_googleTranslateInstructions) ? null : _googleTranslateInstructions.Trim()
+                        }
+                        : null,
                     TranscriptionConfig = new AudioTranscriptionConfig
                     {
                         EnableInputTranscription = true,
-                        EnableOutputTranscription = true
+                        EnableOutputTranscription = !isTranscribe,
+                        LanguageCodes = isTranscribe ? new List<string> { "de-DE" } : null
                     }
                 };
 
@@ -2024,8 +2178,34 @@
                 return;
             }
 
-            var settings = BuildTranscriptionSettings();
-            Log(LogLevel.Info, $"Starting streaming transcription with model: {settings.TranscriptionModel}");
+            IVoiceSettings settings = _transcriptionProviderString switch
+            {
+                "xAI" => new XaiTranscriptionSettings
+                {
+                    ModelId = _transcriptionModelString,
+                    Language = "de",
+                    Diarize = true,
+                    InterimResults = true
+                },
+                "Google" => new GoogleVoiceSettings
+                {
+                    Model = GoogleModel.Gemini35TranscribeLive,
+                    ResponseModality = "TEXT",
+                    TranscriptionConfig = new AudioTranscriptionConfig
+                    {
+                        EnableInputTranscription = true,
+                        EnableOutputTranscription = false,
+                        LanguageCodes = new List<string> { "de-DE" }
+                    }
+                },
+                "Mistral" => new MistralRealtimeTranscriptionSettings
+                {
+                    ModelId = _transcriptionModelString,
+                    Language = "de"
+                },
+                _ => BuildTranscriptionSettings()
+            };
+            Log(LogLevel.Info, $"Starting streaming transcription with {_transcriptionProviderString} / {_transcriptionModelString}");
             _pttLiveHypothesisText = string.Empty;
             _pttReceivedText = false;
             _realtimeHypothesisIsFinal = false;
@@ -2199,6 +2379,21 @@
     {
         _transcriptionCommittedText = string.Empty;
         _pttLiveHypothesisText = string.Empty;
+    }
+
+    private void OnTranscriptionProviderChanged(ChangeEventArgs e)
+    {
+        var provider = e.Value?.ToString();
+        if (string.IsNullOrWhiteSpace(provider) || provider == _transcriptionProviderString) return;
+        _transcriptionProviderString = provider;
+        _transcriptionModels = GetTranscriptionModelsForProvider(provider);
+        _transcriptionModelString = _transcriptionModels[0];
+        if (!SelectedTranscriptionModelSupportsLogProbabilities)
+        {
+            _includeTranscriptionLogProbabilities = false;
+        }
+        RecreateVoiceAssistant();
+        Log(LogLevel.Info, $"Transcription provider changed to: {_transcriptionProviderString} ({_transcriptionModelString})");
     }
 
     private void OnTranscriptionModelChanged(ChangeEventArgs e)

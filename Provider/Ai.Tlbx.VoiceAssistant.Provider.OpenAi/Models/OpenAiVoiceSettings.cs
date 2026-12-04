@@ -81,9 +81,9 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.OpenAi.Models
 
         /// <summary>
         /// Used only for semantic_vad mode. Low waits longer for the user to continue speaking;
-        /// high responds more quickly and is the library default. OpenAI's auto value is equivalent to medium.
+        /// medium is the balanced library default. OpenAI's auto value is equivalent to medium.
         /// </summary>
-        public Eagerness Eagerness { get; set; } = Eagerness.high;
+        public Eagerness Eagerness { get; set; } = Eagerness.medium;
 
         /// <summary>
         /// Maximum number of tokens for the response.
@@ -137,7 +137,7 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.OpenAi.Models
         /// </summary>
         public string OutputAudioFormat { get; set; } = "pcm16";
 
-        public NoiseReductionMode NoiseReduction { get; set; } = NoiseReductionMode.FarField;
+        public NoiseReductionMode NoiseReduction { get; set; } = NoiseReductionMode.NearField;
 
         /// <summary>
         /// Reasoning effort. Defaults to low for latency-sensitive voice conversations.
@@ -195,7 +195,7 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.OpenAi.Models
         /// <summary>
         /// Silence duration in milliseconds before considering turn complete.
         /// </summary>
-        public int SilenceDurationMs { get; set; } = 200;
+        public int SilenceDurationMs { get; set; } = 500;
 
         /// <summary>
         /// Model should generate a response for everything

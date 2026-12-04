@@ -75,7 +75,7 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.XAi.Models
         /// </summary>
         public double VadThreshold
         {
-            get => TurnDetection?.Threshold ?? 0.85;
+            get => TurnDetection?.Threshold ?? 0.55;
             set
             {
                 TurnDetection ??= new XaiTurnDetection();
@@ -160,9 +160,9 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.XAi.Models
     public class XaiTurnDetection
     {
         public string Type { get; set; } = "server_vad";
-        public double Threshold { get; set; } = 0.85;
+        public double Threshold { get; set; } = 0.55;
         public int PrefixPaddingMs { get; set; } = 333;
-        public int SilenceDurationMs { get; set; } = 200;
+        public int SilenceDurationMs { get; set; } = 500;
         public int? IdleTimeoutMs { get; set; }
         public bool CreateResponse { get; set; } = true;
         public bool InterruptResponse { get; set; } = true;

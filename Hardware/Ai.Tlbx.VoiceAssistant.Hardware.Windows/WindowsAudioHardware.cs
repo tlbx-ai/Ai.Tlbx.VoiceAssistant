@@ -33,8 +33,9 @@ namespace Ai.Tlbx.VoiceAssistant.Hardware.Windows
         // Keep the device buffer small enough for conversational realtime playback.
         // WaveOutEvent otherwise defaults to a much larger latency intended for
         // general media playback.
-        private const int PlaybackLatencyMilliseconds = 50;
-        private const int PlaybackBufferCount = 2;
+        private const int PlaybackLatencyMilliseconds = 90;
+        private const int PlaybackBufferCount = 3;
+        private const int PlaybackPrebufferMilliseconds = 80;
         private const int RecordingBufferMilliseconds = 20;
 
         // Mic test support
@@ -145,7 +146,7 @@ namespace Ai.Tlbx.VoiceAssistant.Hardware.Windows
                             _bufferedWaveProvider.AddSamples(audioData, 0, audioData.Length);
                         }
 
-                        if (_waveOut?.PlaybackState != PlaybackState.Playing)
+                        if (_waveOut?.PlaybackState != PlaybackState.Playing && _bufferedWaveProvider != null && _bufferedWaveProvider.BufferedBytes >= (_playbackSampleRate * (_bitsPerSample / 8) * _channelCount * PlaybackPrebufferMilliseconds) / 1000)
                         {
                             _waveOut?.Play();
                             _isPlayingAudio = true;
@@ -587,6 +588,7 @@ namespace Ai.Tlbx.VoiceAssistant.Hardware.Windows
                 await Task.Delay(50);
             }
 
+            if (_bufferedWaveProvider?.BufferedBytes > 0 && _waveOut?.PlaybackState != PlaybackState.Playing) { _waveOut?.Play(); _isPlayingAudio = true; }
             // Wait for buffer to drain
             while (_bufferedWaveProvider?.BufferedBytes > 0)
             {

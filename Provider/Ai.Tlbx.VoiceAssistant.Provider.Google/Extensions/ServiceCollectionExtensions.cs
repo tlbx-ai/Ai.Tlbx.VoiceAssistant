@@ -51,10 +51,10 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google.Extensions
                 LanguageCode = languageCode,
                 VoiceActivityDetection = new VoiceActivityDetection
                 {
-                    StartOfSpeechSensitivity = SpeechSensitivity.HIGH,
+                    StartOfSpeechSensitivity = SpeechSensitivity.MEDIUM,
                     EndOfSpeechSensitivity = SpeechSensitivity.LOW,
-                    PrefixPaddingMs = 100,
-                    SilenceDurationMs = 200,
+                    PrefixPaddingMs = 250,
+                    SilenceDurationMs = 500,
                     ActivityHandling = ActivityHandling.START_OF_ACTIVITY_INTERRUPTS,
                     AutomaticDetection = true
                 },

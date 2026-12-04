@@ -26,6 +26,8 @@ namespace Ai.Tlbx.VoiceAssistant.Hardware.Web
         private CancellationTokenSource? _audioProcessorCts;
 
         private bool _isRecording = false;
+        private bool _isAudioInitialized = false;
+        private bool _supportsBatchPlayback = false;
         private bool _playbackSessionLogged = false;
         private bool _playbackSmoothingEnabled = true;
         
@@ -119,6 +121,7 @@ namespace Ai.Tlbx.VoiceAssistant.Hardware.Web
                     await _audioModule.InvokeVoidAsync("setDotNetReference", objRef);
                     if (!await SetPlaybackSmoothingEnabledAsync(_playbackSmoothingEnabled))
                         throw new InvalidOperationException("Could not initialize playback smoothing.");
+                    _supportsBatchPlayback = true;
                     Log(LogLevel.Info, "Successfully set DotNet reference");
                 }
             }
@@ -126,6 +129,12 @@ namespace Ai.Tlbx.VoiceAssistant.Hardware.Web
 
         public async Task InitAudioAsync()
         {
+            if (_isAudioInitialized && _audioModule != null)
+            {
+                StartAudioProcessor();
+                return;
+            }
+
             try
             {
                 // First ensure the JavaScript module is loaded
@@ -144,6 +153,7 @@ namespace Ai.Tlbx.VoiceAssistant.Hardware.Web
                     {
                         throw new InvalidOperationException("Failed to initialize audio system. Microphone permission might be denied.");
                     }
+                    _isAudioInitialized = true;
                     Log(LogLevel.Info, "Successfully initialized audio with user interaction");
                     
                     // Set the diagnostic level now that the module is initialized
@@ -306,10 +316,28 @@ namespace Ai.Tlbx.VoiceAssistant.Hardware.Web
 
         private async Task ProcessAudioChannelAsync(CancellationToken ct)
         {
+            const int MaxBatchChunks = 16;
+            PlaybackCommand? carryOver = null;
+            var batch = new List<string>(MaxBatchChunks);
+
             try
             {
-                await foreach (var command in _audioChannel.Reader.ReadAllAsync(ct))
+                while (!ct.IsCancellationRequested)
                 {
+                    PlaybackCommand command;
+                    if (carryOver != null)
+                    {
+                        command = carryOver;
+                        carryOver = null;
+                    }
+                    else
+                    {
+                        if (!await _audioChannel.Reader.WaitToReadAsync(ct))
+                            break;
+                        if (!_audioChannel.Reader.TryRead(out command!))
+                            continue;
+                    }
+
                     if (command.Generation != Volatile.Read(ref _playbackGeneration))
                     {
                         command.Drain?.TrySetResult(false);
@@ -329,12 +357,46 @@ namespace Ai.Tlbx.VoiceAssistant.Hardware.Web
                         _playbackSessionLogged = true;
                     }
 
+                    // Coalesce immediately available consecutive chunks of the same generation/sampleRate
+                    // into a single JSInterop roundtrip to eliminate SignalR per-chunk starvation.
+                    batch.Clear();
+                    batch.Add(command.Audio!);
+                    if (_supportsBatchPlayback)
+                    {
+                        while (batch.Count < MaxBatchChunks && _audioChannel.Reader.TryRead(out var next))
+                        {
+                            if (next.Generation != Volatile.Read(ref _playbackGeneration))
+                            {
+                                next.Drain?.TrySetResult(false);
+                                continue;
+                            }
+                            if (next.Drain == null && next.Generation == command.Generation && next.SampleRate == command.SampleRate)
+                            {
+                                batch.Add(next.Audio!);
+                            }
+                            else
+                            {
+                                carryOver = next;
+                                break;
+                            }
+                        }
+                    }
+
                     try
                     {
                         if (_audioModule != null)
                         {
-                            var accepted = await _audioModule.InvokeAsync<bool>("playAudio", ct,
-                                command.Audio, command.SampleRate, command.Generation, command.Sequence);
+                            bool accepted;
+                            if (batch.Count > 1)
+                            {
+                                accepted = await _audioModule.InvokeAsync<bool>("playAudioBatch", ct,
+                                    batch.ToArray(), command.SampleRate, command.Generation, command.Sequence);
+                            }
+                            else
+                            {
+                                accepted = await _audioModule.InvokeAsync<bool>("playAudio", ct,
+                                    command.Audio, command.SampleRate, command.Generation, command.Sequence);
+                            }
                             if (!accepted && command.Generation == Volatile.Read(ref _playbackGeneration))
                                 throw new InvalidOperationException("Browser rejected an audio chunk.");
                         }
@@ -342,6 +404,8 @@ namespace Ai.Tlbx.VoiceAssistant.Hardware.Web
                     catch (JSDisconnectedException)
                     {
                         // Circuit disconnected - drain remaining items and stop
+                        carryOver?.Drain?.TrySetResult(false);
+                        carryOver = null;
                         while (_audioChannel.Reader.TryRead(out var pending)) pending.Drain?.TrySetResult(false);
                         break;
                     }
@@ -924,6 +988,8 @@ namespace Ai.Tlbx.VoiceAssistant.Hardware.Web
                 {
                     // Ensure the reference is cleared even if disposal fails
                     _audioModule = null;
+                    _isAudioInitialized = false;
+                    _supportsBatchPlayback = false;
                 }
             }
         }

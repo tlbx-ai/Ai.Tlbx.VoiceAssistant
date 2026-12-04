@@ -99,13 +99,29 @@ export function createOpenAiDirectLiveClient(configuration, dotNet) {
             events.onclose = () => { if (!finalized) fail("Live data channel closed without final usage"); };
             await peer.setLocalDescription(await peer.createOffer());
             if (peer.iceGatheringState !== "complete") {
+                // Avoid 3-5 s stalls on multi-NIC hosts (WSL/Hyper-V/VPN/IPv6): proceed once
+                // gathering completes, 250 ms after the first candidate arrives, or at most 1500 ms.
                 await bounded(new Promise(resolve => {
-                    const changed = () => {
-                        if (peer.iceGatheringState === "complete") { peer.removeEventListener("icegatheringstatechange", changed); resolve(); }
+                    let done = false, settleTimer = null;
+                    const finish = () => {
+                        if (done) return;
+                        done = true;
+                        clearTimeout(settleTimer);
+                        clearTimeout(maxTimer);
+                        peer.removeEventListener("icegatheringstatechange", changed);
+                        peer.removeEventListener("icecandidate", onCandidate);
+                        resolve();
                     };
+                    const changed = () => { if (peer.iceGatheringState === "complete") finish(); };
+                    const onCandidate = event => {
+                        if (!event.candidate) { finish(); return; }
+                        if (!settleTimer) settleTimer = setTimeout(finish, 250);
+                    };
+                    const maxTimer = setTimeout(finish, 1500);
                     peer.addEventListener("icegatheringstatechange", changed);
+                    peer.addEventListener("icecandidate", onCandidate);
                     changed();
-                }), 10000, "Live ICE gathering timed out");
+                }), 2000, "Live ICE gathering timed out");
             }
             const response = await bounded(fetch(options.sessionUrl, {
                 method: "POST", credentials: "same-origin", signal: abort.signal,

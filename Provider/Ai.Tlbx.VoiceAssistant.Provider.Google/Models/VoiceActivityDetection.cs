@@ -9,7 +9,7 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google.Models
         /// Start-of-speech detection sensitivity. HIGH for reliable detection, LOW to reduce false positives.
         /// For barge-in/interruption, HIGH is recommended to detect user speech quickly.
         /// </summary>
-        public SpeechSensitivity StartOfSpeechSensitivity { get; set; } = SpeechSensitivity.HIGH;
+        public SpeechSensitivity StartOfSpeechSensitivity { get; set; } = SpeechSensitivity.MEDIUM;
 
         /// <summary>
         /// End-of-speech detection sensitivity. LOW requires longer pause to detect end (more tolerant).
@@ -21,13 +21,13 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google.Models
         /// Audio buffering duration before confirming speech start (milliseconds).
         /// Lower values = faster speech detection but more false positives.
         /// </summary>
-        public int PrefixPaddingMs { get; set; } = 20;
+        public int PrefixPaddingMs { get; set; } = 250;
 
         /// <summary>
         /// Required silence duration before ending speech detection (milliseconds).
         /// Lower values = faster turn-taking but may cut off speech.
         /// </summary>
-        public int SilenceDurationMs { get; set; } = 100;
+        public int SilenceDurationMs { get; set; } = 500;
 
         /// <summary>
         /// How user activity affects ongoing AI generation (interruption behavior).

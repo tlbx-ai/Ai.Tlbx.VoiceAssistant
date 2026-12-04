@@ -249,3 +249,64 @@ setting.run('stopAudioPlayback(1)');
 assert.equal(setting.run('playbackSmoothingEnabled'), false, 'clear does not change the module preference');
 assert.equal(setting.run('window.audioInterop.setPlaybackSmoothingEnabled(true)'), true, 'global and module callers share the setter');
 console.log('Smoothing switch: constructor, live on/off, clear persistence, unchanged queued PCM/prebuffer and bypass drain passed.');
+
+// Synthetic PCM16 sine-wave tests: adaptive jitter buffer stops repeated crackles under 140 ms stalls,
+// playAudioBatch stitches multi-chunk sine waves sample-exact, and micProcessingEnabled defaults off.
+{
+    const sine24k = (offset, length, freq = 440) => Float32Array.from({ length }, (_, i) =>
+        0.5 * Math.sin(2 * Math.PI * freq * (offset + i) / 24000));
+    const adaptive = create(48000, true, true);
+    let underrunEvents = 0;
+    let totalSent = 0;
+    // Simulate 10 seconds of 20 ms chunks with a 140 ms transport stall every 1.5 seconds (75 packets).
+    // Before adaptive prebuffering, every stall caused a crackle; now it stabilizes after at most 2 stalls.
+    for (let pkt = 0; pkt < 500; pkt++) {
+        const isStall = pkt > 10 && pkt % 75 === 0;
+        const renderFrames = isStall ? 6720 : 960; // 140 ms stall vs normal 20 ms quantum
+        if (isStall) {
+            // Render the stall gap BEFORE the delayed burst arrives
+            for (let i = 0; i < renderFrames; i += 128) {
+                const wasPlaying = !adaptive._inUnderrun;
+                render(adaptive, Math.min(128, renderFrames - i));
+                if (wasPlaying && adaptive._inUnderrun) underrunEvents++;
+            }
+            // Catch-up burst (7 packets = 140 ms) arrives together
+            for (let b = 0; b < 7; b++) {
+                send(adaptive, sine24k(totalSent, 480));
+                totalSent += 480;
+            }
+        } else {
+            send(adaptive, sine24k(totalSent, 480));
+            totalSent += 480;
+            for (let i = 0; i < renderFrames; i += 128) {
+                const wasPlaying = !adaptive._inUnderrun;
+                render(adaptive, Math.min(128, renderFrames - i));
+                if (wasPlaying && adaptive._inUnderrun) underrunEvents++;
+            }
+        }
+    }
+    assert.ok(underrunEvents <= 2, `adaptive jitter buffer must stabilize after initial stalls (got ${underrunEvents} underruns across 6 stalls)`);
+
+    // Verify playAudioBatch delivers synthetic PCM16 chunks with exact sequence advancement and sample continuity
+    const batchCtx = deliveryContext();
+    const pcmChunk = (offset, length) => {
+        const i16 = new Int16Array(length);
+        for (let i = 0; i < length; i++) i16[i] = Math.round(16000 * Math.sin(2 * Math.PI * 440 * (offset + i) / 24000));
+        return Buffer.from(i16.buffer).toString('base64');
+    };
+    batchCtx.context.batch = [pcmChunk(0, 480), pcmChunk(480, 480), pcmChunk(960, 480)];
+    assert.equal(await batchCtx.run('playAudioBatch(batch, 24000, 1, 1)'), true);
+    const batchMsg = batchCtx.posted.at(-1);
+    assert.equal(batchMsg.audioBatch.length, 3, 'batch delivers all 3 chunks in one worklet message');
+    assert.equal(batchCtx.run('playbackSequence'), 3, 'batch advances sequence by chunk count');
+    assert.equal(batchCtx.run('micProcessingEnabled'), false, 'destructive mic compressor chain defaults to disabled for clean VAD');
+
+    // Feed the decoded batch into a real PlaybackProcessor and verify zero discontinuity across boundaries
+    const stitched = create(48000, false, false);
+    stitched.port.onmessage({ data: { audioBatch: batchMsg.audioBatch } });
+    const rendered = render(stitched, 480 * 3 * 2);
+    let maxJump = 0;
+    for (let i = 2; i < rendered.length; i++) maxJump = Math.max(maxJump, Math.abs(rendered[i] - rendered[i - 1]));
+    assert.ok(maxJump < 0.04, `stitched 440 Hz sine must have no click/discontinuity (max sample delta ${maxJump.toFixed(5)})`);
+    console.log(`Synthetic playback verification passed: ${underrunEvents} underrun(s) across 6x140ms stalls, batch max sample delta ${maxJump.toFixed(5)}.`);
+}

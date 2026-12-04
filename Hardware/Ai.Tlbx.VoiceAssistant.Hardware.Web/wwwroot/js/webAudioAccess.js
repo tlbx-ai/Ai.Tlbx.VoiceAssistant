@@ -21,6 +21,7 @@ let compressorNode = null; // Audio compressor for voice enhancement
 let makeupGainNode = null; // Input gain before compression
 let playbackEqNodes = [];  // BiquadFilterNode chain for playback EQ
 let playbackSmoothingEnabled = true;
+let micProcessingEnabled = false; // Disabled by default: browser AEC/NS/AGC preserves speech-to-noise ratio for server VAD
 let currentEqPreset = 'flat'; // Neutral default; Clarity remains available explicitly
 // Note: We properly stop streams when done - don't hog the microphone!
 
@@ -83,6 +84,11 @@ function requestPlaybackDrain(generation, timeoutMs) {
 function setPlaybackSmoothingEnabled(enabled) {
     playbackSmoothingEnabled = !!enabled;
     playbackWorkletNode?.port.postMessage({ command: 'setPlaybackSmoothing', enabled: playbackSmoothingEnabled });
+    return true;
+}
+
+function setMicProcessingEnabled(enabled) {
+    micProcessingEnabled = !!enabled;
     return true;
 }
 
@@ -405,76 +411,8 @@ async function initAudioWithUserInteraction() {
          }
          // ----------------------------------
 
-
-        // Test the microphone by creating a dummy recording setup (optional but good sanity check)
-        try {
-             logNormal('Performing microphone initialization test');
-        const stream = await navigator.mediaDevices.getUserMedia({
-            audio: {
-                channelCount: 1,
-                sampleRate: audioContextSampleRate,
-                echoCancellation: true,
-                noiseSuppression: true,
-                autoGainControl: true
-            },
-            video: false
-        });
-        
-        const audioTracks = stream.getAudioTracks();
-        if (audioTracks.length === 0) {
-                 throw new Error("No audio tracks received from microphone during test.");
-             }
-
-             logVerbose('Microphone test stream created', {
-                 trackCount: audioTracks.length,
-                 trackInfo: audioTracks.map(track => ({
-                     label: track.label,
-                     kind: track.kind,
-                     enabled: track.enabled,
-                     muted: track.muted,
-                     readyState: track.readyState,
-                     settings: track.getSettings()
-                 }))
-             });
-
-             const source = audioContext.createMediaStreamSource(stream);
-             // Use the actual recorder processor for the test
-             const testRecordNode = new AudioWorkletNode(audioContext, 'audio-recorder-processor');
-             source.connect(testRecordNode);
-             
-             let testDataReceived = false;
-             testRecordNode.port.onmessage = (event) => {
-                 if (event.data.audioData) {
-                     testDataReceived = true;
-                     logVerbose('Microphone test data received', {
-                         dataLength: event.data.audioData.length,
-                         sampleValue: event.data.audioData[0]
-                     });
-                 }
-             };
-
-             await new Promise(resolve => setTimeout(resolve, 500)); // Longer delay for test
-
-             testRecordNode.disconnect();
-             source.disconnect(); // Disconnect source as well
-             stream.getTracks().forEach(track => track.stop());
-             
-             if (testDataReceived) {
-                 logNormal('Microphone initialization test completed successfully');
-                 saveDiagnostics('microphone_test_success');
-             } else {
-                 logNormal('Microphone initialization test completed but no data received');
-                 saveDiagnostics('microphone_test_no_data');
-             }
-        } catch(micTestError) {
-             logNormal('Microphone initialization test failed', micTestError);
-             saveDiagnostics('microphone_test_failed', false, micTestError);
-             // Decide if this is fatal or just a warning
-             // throw new Error(`Microphone test failed: ${micTestError.message}`);
-             dotNetReference?.invokeMethodAsync('OnAudioError', `Microphone test failed: ${micTestError.message}. Recording might not work.`);
-        }
-
-        
+        // Skip throwaway getUserMedia + 500 ms dummy capture test: startRecording opens the
+        // actual microphone stream immediately without double-initializing the OS audio device.
         audioInitialized = true;
         logNormal('Audio system fully initialized', captureAudioState());
         saveDiagnostics('init_complete');
@@ -559,7 +497,7 @@ async function ensureAudioContextResumed() {
         }
     }
      // Ensure playback node is connected (through EQ chain)
-     if (playbackWorkletNode && playbackWorkletNode.context.state === 'running' && !playbackNodeConnected) {
+     if (playbackWorkletNode && playbackWorkletNode.context?.state === 'running' && !playbackNodeConnected) {
           try {
               connectPlaybackChain();
               logVerbose('Reconnected playback node in ensure function');
@@ -789,27 +727,27 @@ async function startRecording(dotNetObj, intervalMs = 500, deviceId = null, targ
         };
         saveDiagnostics('recorder_worklet_created', true, { targetSampleRate, captureSampleRate: audioContextSampleRate });
 
-        // Create audio processing chain: de-esser → gain → compressor
-        // De-esser tames sibilance BEFORE amplification to prevent harsh sounds triggering compressor
-        logNormal('Creating audio processing chain (de-esser + gain + compressor)');
+        if (micProcessingEnabled) {
+            // Optional legacy audio processing chain: de-esser → gain → compressor
+            logNormal('Creating optional audio processing chain (de-esser + gain + compressor)');
 
-        // High-shelf EQ to reduce sibilance and harshness (acts as de-esser)
-        deEsserNode = audioContext.createBiquadFilter();
-        deEsserNode.type = 'highshelf';
-        deEsserNode.frequency.value = 5500;    // Roll off above 5.5kHz
-        deEsserNode.gain.value = -4;           // Reduce highs by 4dB
+            deEsserNode = audioContext.createBiquadFilter();
+            deEsserNode.type = 'highshelf';
+            deEsserNode.frequency.value = 5500;
+            deEsserNode.gain.value = -4;
 
-        makeupGainNode = audioContext.createGain();
-        makeupGainNode.gain.value = 1.5;       // Boost input to ensure quiet mics are audible
+            makeupGainNode = audioContext.createGain();
+            makeupGainNode.gain.value = 1.5;
 
-        compressorNode = audioContext.createDynamicsCompressor();
-        compressorNode.threshold.value = -18;  // Start compressing at -18dB
-        compressorNode.knee.value = 6;         // Tighter knee for more predictable limiting
-        compressorNode.ratio.value = 8;        // Higher ratio acts more like a limiter
-        compressorNode.attack.value = 0.002;   // 2ms attack - fast to catch transients
-        compressorNode.release.value = 0.1;    // 100ms release - responsive
+            compressorNode = audioContext.createDynamicsCompressor();
+            compressorNode.threshold.value = -18;
+            compressorNode.knee.value = 6;
+            compressorNode.ratio.value = 8;
+            compressorNode.attack.value = 0.002;
+            compressorNode.release.value = 0.1;
 
-        saveDiagnostics('audio_processing_chain_created');
+            saveDiagnostics('audio_processing_chain_created');
+        }
 
         const captureReference = dotNetObj;
         const failCapture = message => {
@@ -840,16 +778,16 @@ async function startRecording(dotNetObj, intervalMs = 500, deviceId = null, targ
                     });
                 }
                 
-                // Convert Int16Array buffer back to Base64 string
+                // Convert Int16Array buffer back to Base64 string using chunked conversion
                 const pcm16Data = event.data.audioData; // This is Int16Array from processor
-                const buffer = pcm16Data.buffer; // Get ArrayBuffer
-                const bytes = new Uint8Array(buffer);
+                const bytes = new Uint8Array(pcm16Data.buffer, pcm16Data.byteOffset, pcm16Data.byteLength);
                 let binary = '';
-                for (let i = 0; i < bytes.byteLength; i++) {
-                    binary += String.fromCharCode(bytes[i]);
+                const CHUNK = 8192;
+                for (let i = 0; i < bytes.byteLength; i += CHUNK) {
+                    const end = Math.min(i + CHUNK, bytes.byteLength);
+                    binary += String.fromCharCode.apply(null, bytes.subarray(i, end));
                 }
                 const base64Audio = btoa(binary);
-                // console.log(`[js] Sending audio chunk: ${base64Audio.substring(0, 30)}...`);
                 delivery.enqueue(base64Audio);
             } else {
                 // Log any other message types from worklet
@@ -873,11 +811,15 @@ async function startRecording(dotNetObj, intervalMs = 500, deviceId = null, targ
 
         mediaStreamSource = audioContext.createMediaStreamSource(mediaStream);
 
-        // Connect audio processing chain: source → de-esser → gain → compressor → recorder worklet
-        mediaStreamSource.connect(deEsserNode);
-        deEsserNode.connect(makeupGainNode);
-        makeupGainNode.connect(compressorNode);
-        compressorNode.connect(audioWorkletNode);
+        if (micProcessingEnabled && deEsserNode && makeupGainNode && compressorNode) {
+            mediaStreamSource.connect(deEsserNode);
+            deEsserNode.connect(makeupGainNode);
+            makeupGainNode.connect(compressorNode);
+            compressorNode.connect(audioWorkletNode);
+        } else {
+            // Direct connection preserves natural speech-to-noise dynamics for server VAD
+            mediaStreamSource.connect(audioWorkletNode);
+        }
         // Do NOT connect recorder worklet to destination
         // audioWorkletNode.connect(audioContext.destination); // NO! This would cause feedback
         
@@ -971,7 +913,7 @@ async function stopRecording() {
 function pcm16Base64ToFloat32(base64Audio) {
     try {
         const binaryString = atob(base64Audio);
-        const len = binaryString.length;
+        const len = binaryString.length & ~1; // Ensure even byte length for Int16Array
         const bytes = new Uint8Array(len);
         for (let i = 0; i < len; i++) {
             bytes[i] = binaryString.charCodeAt(i);
@@ -1060,6 +1002,58 @@ function playAudio(base64Audio, sampleRate = 24000, generation = playbackGenerat
     const submission = playbackSubmission.then(() => submitPlayback(base64Audio, sampleRate, generation, sequence));
     playbackSubmission = submission.catch(() => false);
     return submission;
+}
+
+// Batched playback: submits multiple consecutive PCM16 chunks in a single interop roundtrip
+function playAudioBatch(base64Chunks, sampleRate = 24000, generation = playbackGeneration, firstSequence = null) {
+    const submission = playbackSubmission.then(() => submitPlaybackBatch(base64Chunks, sampleRate, generation, firstSequence));
+    playbackSubmission = submission.catch(() => false);
+    return submission;
+}
+
+async function submitPlaybackBatch(base64Chunks, sampleRate, generation, firstSequence) {
+    if (!Array.isArray(base64Chunks) || base64Chunks.length === 0) return true;
+    if (generation < playbackGeneration) return false;
+    if (generation > playbackGeneration) invalidatePlayback(generation);
+    isPlayingAudio = true;
+
+    if (!(await ensureAudioContextResumed())) {
+        console.error("Cannot play audio batch: AudioContext not running.");
+        dotNetReference?.invokeMethodAsync('OnAudioError', 'Cannot play audio: AudioContext is not active. Please interact with the page.');
+        isPlayingAudio = false;
+        return false;
+    }
+    if (generation !== playbackGeneration) return false;
+    if (!playbackWorkletNode) {
+        console.error("Cannot play audio batch: Playback worklet node not initialized.");
+        dotNetReference?.invokeMethodAsync('OnAudioError', 'Playback system not initialized.');
+        return false;
+    }
+    if (sampleRate !== 24000 || audioContext.sampleRate !== 48000) { playbackFault = true; return false; }
+    if (firstSequence !== null && firstSequence !== playbackSequence + 1) { playbackFault = true; return false; }
+
+    const buffers = [];
+    for (let i = 0; i < base64Chunks.length; i++) {
+        const float32Audio = pcm16Base64ToFloat32(base64Chunks[i]);
+        if (!float32Audio) {
+            playbackFault = true;
+            console.error("Failed to decode audio batch chunk.");
+            dotNetReference?.invokeMethodAsync('OnAudioError', 'Failed to decode received audio data.');
+            return false;
+        }
+        buffers.push(float32Audio.buffer);
+    }
+
+    try {
+        playbackWorkletNode.port.postMessage({ audioBatch: buffers }, buffers);
+        if (firstSequence !== null) playbackSequence = firstSequence + base64Chunks.length - 1;
+        return true;
+    } catch (error) {
+        playbackFault = true;
+        console.error("Error sending audio batch to PlaybackProcessor:", error);
+        dotNetReference?.invokeMethodAsync('OnAudioError', `Error sending audio data for playback: ${error.message}`);
+        return false;
+    }
 }
 
 async function submitPlayback(base64Audio, sampleRate, generation, sequence) {
@@ -1277,6 +1271,7 @@ window.audioInterop = {
     startRecording,
     stopRecording,
     playAudio,
+    playAudioBatch,
     stopAudioPlayback,
     waitForPlaybackDrain,
     setDotNetReference,
@@ -1286,6 +1281,7 @@ window.audioInterop = {
     getDiagnostics,
     setDiagnosticLevel,
     setPlaybackSmoothingEnabled,
+    setMicProcessingEnabled,
     setPlaybackEqPreset,
     getPlaybackEqPresets
 };
@@ -1308,6 +1304,7 @@ export {
     startRecording,
     stopRecording,
     playAudio,
+    playAudioBatch,
     stopAudioPlayback,
     waitForPlaybackDrain,
     setDotNetReference,
@@ -1317,6 +1314,7 @@ export {
     getDiagnostics,
     setDiagnosticLevel,
     setPlaybackSmoothingEnabled,
+    setMicProcessingEnabled,
     setPlaybackEqPreset,
     getPlaybackEqPresets
 };

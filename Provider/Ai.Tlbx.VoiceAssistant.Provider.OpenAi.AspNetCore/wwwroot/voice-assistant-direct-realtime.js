@@ -66,18 +66,32 @@ export class OpenAiDirectRealtimeClient
         this.clearResponseWatchdog();
 
         this.emitConnectionPhase('session.requesting', 'Requesting OpenAI browser session...');
-        const sessionResponse = await fetch(this.options.sessionUrl, {
-            method: 'POST',
-            credentials: this.options.credentials ?? 'include',
-            headers: {
-                'Content-Type': 'application/json',
-                ...(this.options.headers?.() ?? {})
-            },
-            body: JSON.stringify(config ?? {})
-        });
+        // Acquire microphone stream in parallel with the server session/client-secret fetch
+        // to overlap OS audio device initialization with the OpenAI HTTP roundtrip.
+        const micPromise = this.getMicrophoneStream(config);
+        micPromise.catch(() => {}); // Prevent unhandled rejection if session fetch fails first
+        let sessionResponse;
+        try
+        {
+            sessionResponse = await fetch(this.options.sessionUrl, {
+                method: 'POST',
+                credentials: this.options.credentials ?? 'include',
+                headers: {
+                    'Content-Type': 'application/json',
+                    ...(this.options.headers?.() ?? {})
+                },
+                body: JSON.stringify(config ?? {})
+            });
+        }
+        catch (error)
+        {
+            micPromise.then(stream => stream?.getTracks().forEach(t => t.stop()), () => {});
+            throw error;
+        }
 
         if (!sessionResponse.ok)
         {
+            micPromise.then(stream => stream?.getTracks().forEach(t => t.stop()), () => {});
             throw new Error(`Direct realtime session failed: ${sessionResponse.status}${await formatSessionError(sessionResponse)}`);
         }
 
@@ -88,7 +102,7 @@ export class OpenAiDirectRealtimeClient
         // Establish both at once so the control socket does not delay microphone/media setup.
         const connectionResults = await Promise.allSettled([
             this.openControlSocket(this.session.controlUrl),
-            this.openRealtimePeerConnection(config)
+            this.openRealtimePeerConnection(config, micPromise)
         ]);
         const connectionFailure = connectionResults.find(result => result.status === 'rejected');
         if (connectionFailure)
@@ -245,7 +259,7 @@ export class OpenAiDirectRealtimeClient
         });
     }
 
-    async openRealtimePeerConnection(config)
+    async openRealtimePeerConnection(config, prewarmedMicPromise = null)
     {
         this.emitConnectionPhase('webrtc.initializing', 'Preparing browser audio pipeline...');
         const audioElement = this.options.audioElement ?? document.createElement('audio');
@@ -323,7 +337,7 @@ export class OpenAiDirectRealtimeClient
         };
 
         this.emitConnectionPhase('microphone.requesting', 'Requesting microphone stream...');
-        this.mediaStream = await this.getMicrophoneStream(config);
+        this.mediaStream = await (prewarmedMicPromise ?? this.getMicrophoneStream(config));
 
         const audioTracks = this.mediaStream.getAudioTracks();
         if (audioTracks.length === 0)

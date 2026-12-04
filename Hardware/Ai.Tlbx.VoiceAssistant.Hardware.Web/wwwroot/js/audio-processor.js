@@ -21,12 +21,27 @@ class AudioRecorderProcessor extends AudioWorkletProcessor {
         this.bufferIndex = 0;
         this.isActive = true;
 
+        // 2nd-order Butterworth low-pass anti-aliasing filter (zero heap allocations in process())
         const cutoff = Math.min(this.targetRate * 0.45, this.sourceRate * 0.45);
-        const rc = 1 / (2 * Math.PI * cutoff);
-        const dt = 1 / this.sourceRate;
-        this.lowPassAlpha = dt / (rc + dt);
-        this.lowPassState = 0;
-        this.resampleBuffer = [];
+        const omega = 2 * Math.PI * cutoff / this.sourceRate;
+        const sinW = Math.sin(omega);
+        const cosW = Math.cos(omega);
+        const alpha = sinW / Math.SQRT2; // Q = 1 / sqrt(2) for maximally flat Butterworth response
+        const a0 = 1 + alpha;
+        this._b0 = ((1 - cosW) * 0.5) / a0;
+        this._b1 = (1 - cosW) / a0;
+        this._b2 = this._b0;
+        this._a1 = (-2 * cosW) / a0;
+        this._a2 = (1 - alpha) / a0;
+        this._x1 = 0;
+        this._x2 = 0;
+        this._y1 = 0;
+        this._y2 = 0;
+
+        // Pre-allocated sliding buffer for resampling (avoids per-quantum Array.slice GC pauses)
+        this._ringCapacity = 2048;
+        this._ring = new Float32Array(this._ringCapacity);
+        this._ringLength = 0;
         this.sourceCursor = 0;
 
         this.port.onmessage = (event) => {
@@ -34,8 +49,8 @@ class AudioRecorderProcessor extends AudioWorkletProcessor {
                 console.log("[AudioProcessor] Received stop command");
                 // Flush synchronously in the message handler, including the last resampler sample.
                 // A suspended context may never run another process() quantum.
-                while (this.sourceCursor < this.resampleBuffer.length) {
-                    this.emitPcmSample(this.resampleBuffer[Math.floor(this.sourceCursor)]);
+                while (this.sourceCursor < this._ringLength) {
+                    this.emitPcmSample(this._ring[Math.floor(this.sourceCursor)]);
                     this.sourceCursor += this.resampleStep;
                 }
                 if (this.bufferIndex > 0) {
@@ -48,9 +63,18 @@ class AudioRecorderProcessor extends AudioWorkletProcessor {
         };
     }
 
+    get resampleBuffer() {
+        return this._ring.subarray(0, this._ringLength);
+    }
+
     applyAntiAliasingFilter(sample) {
-        this.lowPassState += this.lowPassAlpha * (sample - this.lowPassState);
-        return this.lowPassState;
+        const y = this._b0 * sample + this._b1 * this._x1 + this._b2 * this._x2
+            - this._a1 * this._y1 - this._a2 * this._y2;
+        this._x2 = this._x1;
+        this._x1 = sample;
+        this._y2 = this._y1;
+        this._y1 = y;
+        return y;
     }
 
     emitPcmSample(sample) {
@@ -67,22 +91,34 @@ class AudioRecorderProcessor extends AudioWorkletProcessor {
     }
 
     resampleInput(input) {
+        const needed = this._ringLength + input.length;
+        if (needed > this._ringCapacity) {
+            const nextCapacity = Math.max(this._ringCapacity * 2, needed);
+            const nextRing = new Float32Array(nextCapacity);
+            nextRing.set(this._ring.subarray(0, this._ringLength), 0);
+            this._ring = nextRing;
+            this._ringCapacity = nextCapacity;
+        }
         for (let i = 0; i < input.length; i++) {
-            this.resampleBuffer.push(this.applyAntiAliasingFilter(input[i]));
+            this._ring[this._ringLength++] = this.applyAntiAliasingFilter(input[i]);
         }
 
-        while (this.sourceCursor + 1 < this.resampleBuffer.length) {
+        while (this.sourceCursor + 1 < this._ringLength) {
             const index = Math.floor(this.sourceCursor);
             const fraction = this.sourceCursor - index;
-            const current = this.resampleBuffer[index];
-            const next = this.resampleBuffer[index + 1];
+            const current = this._ring[index];
+            const next = this._ring[index + 1];
             this.emitPcmSample(current + ((next - current) * fraction));
             this.sourceCursor += this.resampleStep;
         }
 
         const dropCount = Math.max(0, Math.floor(this.sourceCursor) - 1);
         if (dropCount > 0) {
-            this.resampleBuffer = this.resampleBuffer.slice(dropCount);
+            const remaining = this._ringLength - dropCount;
+            if (remaining > 0) {
+                this._ring.copyWithin(0, dropCount, this._ringLength);
+            }
+            this._ringLength = remaining;
             this.sourceCursor -= dropCount;
         }
     }
@@ -126,6 +162,9 @@ class PlaybackProcessor extends AudioWorkletProcessor {
         this._readIndex = 0;
         this._bufferFill = 0; // How many samples are currently in the buffer
         this._prebufferSamples = Math.round(sampleRate * 0.060);
+        this._adaptivePrebufferSamples = this._prebufferSamples;
+        this._maxPrebufferSamples = Math.round(sampleRate * 0.240);
+        this._prebufferStepSamples = Math.round(sampleRate * 0.060);
         this._prebufferRemaining = this._prebufferSamples;
         this._buffering = true;
         this._writtenSamples = 0;
@@ -173,6 +212,7 @@ class PlaybackProcessor extends AudioWorkletProcessor {
                  this._writtenSamples = 0;
                  this._playedSamples = 0;
                  this._buffering = true;
+                 this._adaptivePrebufferSamples = this._prebufferSamples;
                  this._prebufferRemaining = this._prebufferSamples;
                  this._readIndex = this._writeIndex;
                  this._bufferFill = 0;
@@ -189,6 +229,12 @@ class PlaybackProcessor extends AudioWorkletProcessor {
             } else if (event.data.command === 'setEnhancement') {
                 this._enhancementEnabled = !!event.data.enabled;
                 console.log('[PlaybackProcessor] Audio enhancement:', this._enhancementEnabled ? 'enabled' : 'disabled');
+            }
+             else if (event.data.audioBatch) {
+                for (let i = 0; i < event.data.audioBatch.length; i++) {
+                    this._handleAudioData(event.data.audioBatch[i]);
+                }
+                this._isStopping = false;
             }
              else if (event.data.audioData) {
                 this._handleAudioData(event.data.audioData);
@@ -234,7 +280,8 @@ class PlaybackProcessor extends AudioWorkletProcessor {
         this._lastInputSample = inputData[inputData.length - 1];
         if (this._bufferFill === 0 && this._inUnderrun) {
             this._buffering = true;
-            this._prebufferRemaining = this._prebufferSamples;
+            const targetPrebuffer = this._prebufferSamples === 0 ? 0 : this._adaptivePrebufferSamples;
+            this._prebufferRemaining = targetPrebuffer;
         }
         this._bufferFill += upsampledLength;
         this._writtenSamples += upsampledLength;
@@ -311,10 +358,11 @@ class PlaybackProcessor extends AudioWorkletProcessor {
             return true;
         }
 
+        const targetPrebuffer = this._prebufferSamples === 0 ? 0 : this._adaptivePrebufferSamples;
         for (let i = 0; i < channel.length; i++) {
             let sample;
             const waiting = this._buffering && this._bufferFill > 0 &&
-                this._bufferFill < this._prebufferSamples && this._prebufferRemaining > 0 && this._drains.length === 0;
+                this._bufferFill < targetPrebuffer && this._prebufferRemaining > 0 && this._drains.length === 0;
             if (waiting) this._prebufferRemaining--;
             if (this._bufferFill > 0 && !waiting) {
                 this._buffering = false;
@@ -339,7 +387,14 @@ class PlaybackProcessor extends AudioWorkletProcessor {
                 if (!this._inUnderrun) {
                     this._inUnderrun = true;
                     this._buffering = true;
-                    this._prebufferRemaining = this._prebufferSamples;
+                    // Adaptively grow the jitter buffer after a real mid-stream underrun so
+                    // sustained transport/SignalR jitter stops causing repeated crackles.
+                    if (this._prebufferSamples > 0 && this._playedSamples > 0 && this._drains.length === 0) {
+                        this._adaptivePrebufferSamples = Math.min(
+                            this._maxPrebufferSamples,
+                            this._adaptivePrebufferSamples + this._prebufferStepSamples);
+                    }
+                    this._prebufferRemaining = this._prebufferSamples === 0 ? 0 : this._adaptivePrebufferSamples;
                     this._transitionStart = this._lastOutputSample;
                     this._fadeOutRemaining = this._smoothingEnabled ? this._transitionSamples : 0;
                 }

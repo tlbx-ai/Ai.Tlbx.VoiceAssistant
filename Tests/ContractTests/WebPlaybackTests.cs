@@ -93,7 +93,37 @@ static class WebPlaybackTests
         failedHardware.PlayAudio("bad", 24000);
         failedModule.ReleaseDrain.TrySetResult(true);
         Require(!await failedHardware.WaitForPlaybackDrainAsync(TimeSpan.FromSeconds(3)), "failed chunk cannot report successful playback");
-        Console.WriteLine("Web playback: provider response isolation, concurrent FIFO, in-flight drain fence, interruption generations, clear bypass, timeout and failed delivery passed.");
+
+        // Synthetic PCM16 batch coalescing test: queued chunks coalesce into a single playAudioBatch call
+        var batchModule = new Module { HoldFirstAudio = true };
+        var batchHardware = new WebAudioAccess(batchModule);
+        await using var batchLifetime = (IAsyncDisposable)batchHardware;
+        await (Task)typeof(WebAudioAccess).GetMethod("LoadJavaScriptModule", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(batchHardware, null)!;
+        typeof(WebAudioAccess).GetMethod("StartAudioProcessor", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(batchHardware, null);
+        string SyntheticSineChunk(int offset)
+        {
+            var pcm = new byte[480 * 2];
+            for (var i = 0; i < 480; i++)
+            {
+                var sample = (short)Math.Round(16000 * Math.Sin(2 * Math.PI * 440 * (offset + i) / 24000.0));
+                pcm[i * 2] = (byte)(sample & 0xFF);
+                pcm[i * 2 + 1] = (byte)((sample >> 8) & 0xFF);
+            }
+            return Convert.ToBase64String(pcm);
+        }
+        var expectedChunks = Enumerable.Range(0, 6).Select(i => SyntheticSineChunk(i * 480)).ToArray();
+        Require(batchHardware.PlayAudio(expectedChunks[0], 24000), "first synthetic chunk accepted");
+        await batchModule.AudioStarted.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        for (var i = 1; i < expectedChunks.Length; i++)
+            Require(batchHardware.PlayAudio(expectedChunks[i], 24000), $"queued synthetic chunk {i} accepted");
+        batchModule.ReleaseAudio.TrySetResult(true);
+        batchModule.ReleaseDrain.TrySetResult(true);
+        Require(await batchHardware.WaitForPlaybackDrainAsync(TimeSpan.FromSeconds(3)), "batched synthetic stream drains");
+        Require(batchModule.BatchCalls == 1, $"5 queued chunks must coalesce into 1 playAudioBatch call (got {batchModule.BatchCalls})");
+        Require(batchModule.Audio.Select(x => x.Audio).SequenceEqual(expectedChunks), "coalesced batch preserves exact PCM16 order and payload");
+        Require(batchModule.Audio.Select(x => x.Sequence).SequenceEqual(new long[] { 1, 2, 3, 4, 5, 6 }), "coalesced batch preserves monotonic sequence numbers");
+
+        Console.WriteLine("Web playback: provider response isolation, concurrent FIFO, batch coalescing, in-flight drain fence, interruption generations, clear bypass, timeout and failed delivery passed.");
     }
 
     static async Task VerifyProviderOrderingAsync(IVoiceProvider provider)
@@ -125,7 +155,7 @@ static class WebPlaybackTests
     {
         public bool HoldFirstAudio, RejectAudio, RejectSmoothing;
         public ConcurrentQueue<bool> Smoothing = new();
-        public int DrainCalls, ClearCalls;
+        public int DrainCalls, ClearCalls, BatchCalls;
         public ConcurrentQueue<(string Audio, long Generation, long Sequence)> Audio = new();
         public TaskCompletionSource<bool> AudioStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource<bool> ReleaseAudio = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -148,6 +178,16 @@ static class WebPlaybackTests
                 Audio.Enqueue(((string)args![0]!, (long)args[2]!, (long)args[3]!));
                 AudioStarted.TrySetResult(true);
                 if (HoldFirstAudio && Audio.Count == 1) await ReleaseAudio.Task.WaitAsync(ct);
+                return (T)(object)!RejectAudio;
+            }
+            if (name == "playAudioBatch")
+            {
+                Interlocked.Increment(ref BatchCalls);
+                var chunks = (string[])args![0]!;
+                var gen = (long)args[2]!;
+                var firstSeq = (long)args[3]!;
+                for (var i = 0; i < chunks.Length; i++)
+                    Audio.Enqueue((chunks[i], gen, firstSeq + i));
                 return (T)(object)!RejectAudio;
             }
             if (name == "waitForPlaybackDrain")

@@ -14,7 +14,8 @@ internal static partial class DemoHandoffTests
         await HybridRegressionsAsync();
         await LateFragmentsAsync();
         await FullArtifactAndStreamingAsync();
-        Console.WriteLine("Demo handoff passed: live text before completion, coherent quiet context, complete artifact follow-ups, late speech and distinct per-call usage.");
+        await NonBlockingStartupAndWhitespaceFilteringAsync();
+        Console.WriteLine("Demo handoff passed: live text before completion, coherent quiet context, non-blocking startup, whitespace filtering, complete artifact follow-ups, late speech and distinct per-call usage.");
     }
 
     private static OpenAiLiveBackendContext Context(string session, string text,
@@ -95,6 +96,45 @@ internal static partial class DemoHandoffTests
         if (!followup.Contains("vollständige Gedicht") || calls != 2 || reports.Count != 2 ||
             !traces.Any(t => t.Kind == "context_accepted"))
             throw new InvalidOperationException("Artifact follow-up or confirmed quiet-context accounting failed.");
+    }
+
+    private static async Task NonBlockingStartupAndWhitespaceFilteringAsync()
+    {
+        var client = DispatchProxy.Create<IAiInferenceClient, InferenceProbe>();
+        var probe = (InferenceProbe)(object)client;
+        var backend = new InferenceHandoffBackend(client);
+        if (backend.ReasoningEffort != "low")
+            throw new InvalidOperationException($"Expected low default reasoning effort for fast handoff, got {backend.ReasoningEffort}.");
+        var contextGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var modelStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var transcript = new JsonArray(
+            new JsonObject { ["role"] = "user", ["text"] = "Hallo ", ["start_ms"] = 0, ["end_ms"] = 100 },
+            new JsonObject { ["role"] = "user", ["text"] = "Welt", ["start_ms"] = 100, ["end_ms"] = 200 });
+        var calls = 0;
+        probe.Run = (request, ct) =>
+        {
+            calls++;
+            modelStarted.TrySetResult();
+            // Whitespace-only delta arriving mid-stream must NOT trigger a retry
+            transcript.Add(new JsonObject { ["role"] = "user", ["text"] = "   " });
+            if (request.ReasoningEffort != "low")
+                throw new InvalidOperationException("Request did not use configured low reasoning effort.");
+            if (!request.Messages.Any(m => m.Content?.Contains("Hallo Welt") == true))
+                throw new InvalidOperationException("Consecutive same-role transcript fragments were not merged.");
+            return TextStream(request, "Antwort", null, null, ct);
+        };
+        var context = Context("fast-handoff", "ignored", []) with
+        {
+            GetLatestTranscript = () => (JsonArray)transcript.DeepClone(),
+            ReportContextAsync = async (_, _) => await contextGate.Task
+        };
+        var runTask = backend.RunAsync(context, default);
+        // Model call MUST start before the initial status context ACK completes!
+        await modelStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        contextGate.SetResult();
+        var answer = await runTask.WaitAsync(TimeSpan.FromSeconds(2));
+        if (calls != 1 || answer != "Antwort")
+            throw new InvalidOperationException($"Expected 1 non-restarted call with 'Antwort', got {calls} calls / '{answer}'.");
     }
 
     private static async IAsyncEnumerable<ToolStreamEvent> TextStream(CompletionRequest request, string text,

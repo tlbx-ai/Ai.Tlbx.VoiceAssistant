@@ -4,7 +4,7 @@
     <h3 class="font-semibold text-gray-800 mb-2">Modelldebug</h3>
     <div class="grid grid-cols-1 xl:grid-cols-2 gap-3">
         <div class="min-w-0">
-            <h4 class="font-medium mb-2">Sprachmodell · gpt-live-1</h4>
+            <h4 class="font-medium mb-2">Sprachmodell · @LiveModelId</h4>
             <details class="mb-2"><summary class="cursor-pointer">Live-Basisinstruktionen und Delegationsstrategie</summary><p class="text-gray-500">Registrierte Tool-Beschreibungen werden zusätzlich als Fähigkeiten ergänzt.</p><pre id="live-debug-instructions" class="max-h-60 overflow-auto whitespace-pre-wrap break-words mt-2">@LiveInstructions</pre></details>
             <p class="text-gray-500 mb-2">Gesprochenes steht im Chat. Hier: Delegation, Kontextübergaben, deren Bestätigungen und finale Sprachübergaben.</p>
             <div id="voice-debug-events" class="max-h-96 overflow-auto space-y-2">
@@ -40,6 +40,7 @@
 </section>
 
 @code {
+    [Parameter] public string LiveModelId { get; set; } = "gpt-live-1.1";
     [Parameter] public string LiveInstructions { get; set; } = "";
     [Parameter] public IReadOnlyList<HandoffDebugCall> Calls { get; set; } = Array.Empty<HandoffDebugCall>();
     [Parameter] public IReadOnlyList<HandoffTraceEvent> VoiceEvents { get; set; } = Array.Empty<HandoffTraceEvent>();

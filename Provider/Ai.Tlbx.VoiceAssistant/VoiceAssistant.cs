@@ -295,29 +295,28 @@ namespace Ai.Tlbx.VoiceAssistant
                     return;
                 }
 
-                // Initialize hardware and start recording early so audio is captured during connection
-                await _hardwareAccess.InitAudioAsync();
-
                 if (!_isInitialized || !_provider.IsConnected)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
 
-                    // Start pre-connect buffer and recording before connecting
+                    // Start pre-connect buffer and overlap hardware init + recording with provider connect
                     _droppedPreConnectAudioChunks = 0;
                     _preConnectBuffer = new ConcurrentQueue<string>();
-                    bool recordingStarted = await _hardwareAccess.StartRecordingAudio(OnAudioDataReceived, _provider.RequiredInputSampleRate);
-                    if (!recordingStarted)
+                    _isConnecting = true;
+                    ReportStatus("Connecting to AI provider...");
+                    if (_provider is IStartupHistoryVoiceProvider startupHistory)
+                        startupHistory.SetStartupHistory(_chatHistory.GetMessages());
+
+                    var hardwareTask = StartHardwareForConnectAsync(_provider.RequiredInputSampleRate);
+                    var connectTask = _provider.ConnectAsync(settings);
+                    await Task.WhenAll(hardwareTask, connectTask);
+
+                    if (!await hardwareTask)
                     {
                         _preConnectBuffer = null;
                         throw new InvalidOperationException("Failed to start audio recording");
                     }
                     IsRecording = true;
-
-                    _isConnecting = true;
-                    ReportStatus("Connecting to AI provider...");
-                    if (_provider is IStartupHistoryVoiceProvider startupHistory)
-                        startupHistory.SetStartupHistory(_chatHistory.GetMessages());
-                    await _provider.ConnectAsync(settings);
                     _isInitialized = true;
                     _isConnecting = false;
 
@@ -361,7 +360,8 @@ namespace Ai.Tlbx.VoiceAssistant
                 }
                 else
                 {
-                    // Provider is already connected, just update the settings
+                    // Provider is already connected, ensure hardware is ready and update settings
+                    await _hardwareAccess.InitAudioAsync();
                     _logAction(LogLevel.Info, "Provider already connected, updating settings");
                     await _provider.UpdateSettingsAsync(settings);
 
@@ -391,6 +391,12 @@ namespace Ai.Tlbx.VoiceAssistant
                 _logAction(LogLevel.Error, $"Failed to start voice assistant: {ex.Message}");
                 throw;
             }
+        }
+
+        private async Task<bool> StartHardwareForConnectAsync(AudioSampleRate targetSampleRate)
+        {
+            await _hardwareAccess.InitAudioAsync();
+            return await _hardwareAccess.StartRecordingAudio(OnAudioDataReceived, targetSampleRate);
         }
 
         private async Task CleanupFailedStartAsync()

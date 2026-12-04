@@ -1,8 +1,8 @@
 <Project>
   <!-- Centralized version management for all projects -->
   <PropertyGroup>
-    <Version>11.15.1</Version>
-    <PackageReleaseNotes>Fix GoogleVoiceProvider Vertex AI compatibility (issue #15): avoid sending AI Studio-only turnCoverage TURN_INCLUDES_AUDIO_ACTIVITY_AND_ALL_VIDEO on Vertex AI endpoints, add configurable VoiceActivityDetection.TurnCoverage override, add UseVertexAi/UseAiStudio helpers and deferred credential validation for OAuth2 Bearer vs API key flows, and support Vertex AI model resource paths in VoiceCostCalculator.</PackageReleaseNotes>
+    <Version>11.16.0</Version>
+    <PackageReleaseNotes>Audio stitching, VAD, startup latency, and GPT-Live handoff improvements: add batched JSInterop playback coalescing (playAudioBatch) and adaptive mid-stream jitter prebuffering in PlaybackProcessor; replace AudioRecorderProcessor per-quantum array allocations with a fixed ringbuffer and 2nd-order Butterworth anti-aliasing filter; disable destructive default mic compressor chain so browser AEC/NS/AGC preserves SNR for server VAD; tune default VAD silence/padding/threshold settings across OpenAI, Google, and xAI; increase Windows WinMM playback buffers and add 80 ms prebuffer; remove 500 ms dummy microphone startup test, parallelize VoiceAssistant hardware init with provider connect, and add bounded ICE gathering cutoff for GPT-Live WebRTC; optimize GPT-Live Agent Handoff with low default reasoning effort, non-blocking initial context, merged transcript fragments, whitespace-delta filtering, and Supersede behavior.</PackageReleaseNotes>
     <AssemblyVersion>$(Version)</AssemblyVersion>
     <FileVersion>$(Version)</FileVersion>
     
