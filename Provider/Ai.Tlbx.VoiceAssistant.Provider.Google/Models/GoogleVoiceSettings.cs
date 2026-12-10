@@ -187,6 +187,13 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google.Models
         public VoiceActivityDetection VoiceActivityDetection { get; set; } = new();
 
         /// <summary>
+        /// Input PCM sample rate sent to Google Live API.
+        /// Defaults to 16 kHz (<see cref="AudioSampleRate.Rate16000"/>).
+        /// <see cref="GoogleModel.GeminiTranscribeLive1"/> also supports 8 kHz telephony audio (<see cref="AudioSampleRate.Rate8000"/>).
+        /// </summary>
+        public AudioSampleRate InputSampleRate { get; set; } = AudioSampleRate.Rate16000;
+
+        /// <summary>
         /// Audio transcription configuration for input and output audio.
         /// </summary>
         public AudioTranscriptionConfig TranscriptionConfig { get; set; } = new();

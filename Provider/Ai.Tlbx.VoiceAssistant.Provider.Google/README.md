@@ -46,6 +46,50 @@ await assistant.StartAsync(settings);
 
 You can also override `VoiceActivityDetection.TurnCoverage` explicitly (`TURN_INCLUDES_ALL_INPUT`, `TURN_INCLUDES_ONLY_ACTIVITY`, `TURN_INCLUDES_AUDIO_ACTIVITY_AND_ALL_VIDEO`, or `TURN_COVERAGE_UNSPECIFIED` to omit it). By default, AI Studio uses `TURN_INCLUDES_AUDIO_ACTIVITY_AND_ALL_VIDEO` for Gemini 3.8/4 Live models while Vertex AI uses `TURN_INCLUDES_ALL_INPUT`.
 
+## Gemini Transcribe 1 & Gemini Transcribe Live 1
+
+### Real-Time Streaming Transcription (`GeminiTranscribeLive1`)
+
+```csharp
+await using var provider = new GoogleVoiceProvider(apiKey);
+provider.OnInterimTranscriptionReceived = interim => Console.Write($"\r{interim}");
+provider.OnStructuredTranscriptionReceived = transcript =>
+    Console.WriteLine($"\n[{transcript.Language}] {transcript.Text}");
+
+var settings = new GoogleVoiceSettings
+{
+    Model = GoogleModel.GeminiTranscribeLive1,
+    InputSampleRate = AudioSampleRate.Rate16000, // or Rate8000 for 8 kHz telephony
+    TranscriptionConfig = new AudioTranscriptionConfig
+    {
+        Mode = GoogleTranscriptionMode.Verbatim, // or Smart
+        CustomVocabulary = ["TLBX", "Gemini Transcribe Live 1"]
+    }
+};
+
+await provider.ConnectAsync(settings);
+```
+
+### Batch / Prerecorded Audio Transcription (`GeminiTranscribe1`)
+
+```csharp
+using var client = new GoogleTranscriptionClient(apiKey);
+var result = await client.TranscribeFileAsync(
+    "meeting.wav",
+    settings: new GoogleTranscriptionSettings
+    {
+        Model = GoogleBatchTranscriptionModel.GeminiTranscribe1,
+        WordTimestamps = true,
+        Diarization = true,
+        Mode = GoogleTranscriptionMode.Verbatim,
+        CustomVocabulary = ["TLBX", "Gemini Transcribe 1"]
+    });
+
+Console.WriteLine(result.Transcript.ToSpeakerLabeledText());
+```
+
+Large files (> 15 MB, up to 8 hours) are automatically uploaded via the Gemini Files API when targeting AI Studio; for Vertex AI, pass a `gs://` URI to `TranscribeFileUriAsync`.
+
 ## Full Documentation
 
 See the main package for complete documentation:

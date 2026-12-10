@@ -6,6 +6,9 @@ namespace Ai.Tlbx.VoiceAssistant.Models
     /// </summary>
     public enum AudioSampleRate
     {
+        /// <summary>8 kHz - Telephony narrowband audio (supported by Gemini Transcribe Live 1)</summary>
+        Rate8000 = 8000,
+
         /// <summary>16 kHz - Used by Google Gemini Live API</summary>
         Rate16000 = 16000,
 

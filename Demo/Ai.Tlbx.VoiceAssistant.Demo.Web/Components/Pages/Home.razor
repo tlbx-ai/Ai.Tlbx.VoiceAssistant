@@ -17,6 +17,8 @@
 @using Ai.Tlbx.VoiceAssistant.Interfaces
 @using Ai.Tlbx.VoiceAssistant.Managers
 @using System.Diagnostics
+@using System.IO
+@using System.Text
 @using System.Threading
 @using System.Text.Json
 @using Microsoft.Extensions.DependencyInjection
@@ -302,7 +304,7 @@
                                             </div>
                                         }
 
-                                        @if (!SelectedGoogleModelIsTranslate && SelectedGoogleModel != GoogleModel.Gemini35TranscribeLive)
+                                        @if (!SelectedGoogleModelIsTranslate && SelectedGoogleModel is not (GoogleModel.GeminiTranscribeLive1 or GoogleModel.Gemini35TranscribeLive))
                                         {
                                         <div class="rounded-md border border-gray-200 bg-gray-50 p-3 space-y-3">
                                             <div>
@@ -626,6 +628,47 @@
                                         <p class="mt-1 text-xs text-gray-500">@GetTranscriptionModelHint()</p>
                                     </div>
 
+                                    @if (_transcriptionProviderString == "Google")
+                                    {
+                                        <div class="rounded-md border border-gray-200 bg-gray-50 p-2.5 space-y-2">
+                                            <div>
+                                                <label for="google-transcribe-mode" class="block text-xs font-medium text-gray-600 mb-1">Google Transcription Mode</label>
+                                                <select id="google-transcribe-mode"
+                                                        class="w-full p-1.5 border border-gray-300 rounded-md text-xs bg-white"
+                                                        @bind="_googleTranscriptionMode"
+                                                        disabled="@((voiceAssistant?.IsRecording ?? false) || _isPttRecording || _isPttProcessing)">
+                                                    <option value="@GoogleTranscriptionMode.Verbatim">Verbatim (exact)</option>
+                                                    <option value="@GoogleTranscriptionMode.Smart">Smart (clean fillers &amp; format)</option>
+                                                </select>
+                                            </div>
+
+                                            @if (IsGoogleBatchTranscribeModel)
+                                            {
+                                                <label class="flex items-center gap-2 text-xs text-gray-700">
+                                                    <input type="checkbox"
+                                                           class="h-3.5 w-3.5 rounded border-gray-300 text-blue-600"
+                                                           @bind="_googleBatchDiarization"
+                                                           disabled="@(_isPttRecording || _isPttProcessing)" />
+                                                    <span>Speaker diarization (up to 8 speakers)</span>
+                                                </label>
+                                                <label class="flex items-center gap-2 text-xs text-gray-700">
+                                                    <input type="checkbox"
+                                                           class="h-3.5 w-3.5 rounded border-gray-300 text-blue-600"
+                                                           @bind="_googleBatchWordTimestamps"
+                                                           disabled="@(_isPttRecording || _isPttProcessing)" />
+                                                    <span>Word-level timestamps</span>
+                                                </label>
+                                                <div class="pt-1 border-t border-gray-200">
+                                                    <label class="block text-xs font-medium text-gray-600 mb-1">Or upload audio file (WAV/MP3/M4A/OGG/FLAC)</label>
+                                                    <InputFile OnChange="OnGoogleBatchAudioFileSelected"
+                                                               accept="audio/*"
+                                                               disabled="@(_isPttRecording || _isPttProcessing)"
+                                                               class="block w-full text-xs text-gray-600 file:mr-2 file:py-1 file:px-2 file:rounded file:border-0 file:text-xs file:font-medium file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100" />
+                                                </div>
+                                            }
+                                        </div>
+                                    }
+
                                     <label class="flex items-center gap-2 text-sm text-gray-700">
                                         <input type="checkbox"
                                                class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
@@ -715,11 +758,17 @@
                                     }
                                 </div>
                                 <div class="px-3 py-2 border-b border-amber-200 bg-amber-50">
-                                    <div class="text-[11px] font-semibold uppercase tracking-[0.14em] text-amber-700 mb-1">Live Hypothesis</div>
-                                    <div class="min-h-[76px] max-h-[140px] overflow-y-auto text-sm leading-6 text-gray-900">
+                                    <div class="flex items-center justify-between mb-1">
+                                        <div class="text-[11px] font-semibold uppercase tracking-[0.14em] text-amber-700">Live Hypothesis</div>
+                                        @if (!string.IsNullOrWhiteSpace(_lastDetectedTranscriptionLanguage))
+                                        {
+                                            <span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-mono uppercase">@_lastDetectedTranscriptionLanguage</span>
+                                        }
+                                    </div>
+                                    <div class="min-h-[60px] max-h-[120px] overflow-y-auto text-sm leading-6 text-gray-900">
                                         @if (string.IsNullOrWhiteSpace(_pttLiveHypothesisText))
                                         {
-                                            <span class="text-gray-400">@(_isPttRecording ? "Listening for speech..." : "Hold the button and live text will appear here.")</span>
+                                            <span class="text-gray-400">@(_isPttRecording ? "Listening for speech..." : (voiceAssistant?.IsRecording ?? false) ? "Streaming audio — live hypothesis will appear here..." : "Click Stream, hold Hold, or upload an audio file.")</span>
                                         }
                                         else
                                         {
@@ -727,6 +776,27 @@
                                         }
                                     </div>
                                 </div>
+
+                                @if (_transcriptionSpeakerEntries.Count > 0)
+                                {
+                                    <div class="px-3 py-2 border-b border-gray-200 bg-white max-h-[180px] overflow-y-auto space-y-1.5">
+                                        <div class="text-[11px] font-semibold uppercase tracking-[0.14em] text-gray-500">Speakers &amp; Segments</div>
+                                        @foreach (var entry in _transcriptionSpeakerEntries)
+                                        {
+                                            <div class="flex items-start gap-2 text-xs leading-5">
+                                                @if (!string.IsNullOrWhiteSpace(entry.Speaker))
+                                                {
+                                                    <span class="shrink-0 px-1.5 py-0.5 rounded font-mono font-semibold @GetSpeakerBadgeClass(entry.Speaker)">@entry.Speaker</span>
+                                                }
+                                                @if (!string.IsNullOrWhiteSpace(entry.TimeRange))
+                                                {
+                                                    <span class="shrink-0 font-mono text-[10px] text-gray-400 pt-0.5">@entry.TimeRange</span>
+                                                }
+                                                <span class="text-gray-900">@entry.Text</span>
+                                            </div>
+                                        }
+                                    </div>
+                                }
 
                                 <textarea class="flex-1 w-full p-3 text-sm text-gray-900 bg-gray-50 resize-none focus:outline-none focus:ring-0 border-0"
                                           placeholder="Committed transcription will appear here. You can also type or edit freely."
@@ -922,7 +992,8 @@
             "Google" when SelectedGoogleModel == GoogleModel.Gemini4Live => "Gemini 4 Live: unified real-time audio with fast default mode, configurable thinking levels, 2,000+ voices, and Proactive Video.",
             "Google" when SelectedGoogleModel == GoogleModel.Gemini4LiveTranslate => "Gemini 4 Live Translate: continuous speech-to-speech translation across 70+ languages with instant voice replication.",
             "Google" when SelectedGoogleModel == GoogleModel.Gemini35LiveTranslatePreview => "Gemini 3.5 Live Translate Preview: continuous speech-to-speech translation over Gemini Live API.",
-            "Google" when SelectedGoogleModel == GoogleModel.Gemini35TranscribeLive => "Gemini 3.5 Transcribe Live: real-time streaming STT (also available in the Transcribe tab).",
+            "Google" when SelectedGoogleModel == GoogleModel.GeminiTranscribeLive1 => "Gemini Transcribe Live 1: production real-time streaming STT (88 languages, 8 kHz telephony & 16 kHz PCM, custom vocabulary).",
+            "Google" when SelectedGoogleModel == GoogleModel.Gemini35TranscribeLive => "Gemini 3.5 Transcribe Live: previous streaming STT model (prefer Gemini Transcribe Live 1).",
             "xAI" => "Latest currently uses Grok Voice 3.0; pin GrokVoice30 for deterministic production rollout.",
             "Mistral (OpenRouter)" => "Voxtral 3 · Fiona (voice_481) spricht Deutsch. Nach der Sprechpause: Transkription → GPT-6 Luna → TTS. Während der Antwort ist das Mikrofon pausiert. (Voxtral Realtime STT ist im Tab Transcribe verfügbar.)",
             _ => "Obsolete models stay selectable here for manual compatibility checks."
@@ -970,21 +1041,40 @@
     private CancellationTokenSource? _pttLiveTranscriptionCts;
     private Task? _pttLiveTranscriptionTask;
     private OpenAiHttpLiveTranscriber? _pttLiveTranscriber;
+    private MemoryStream? _googlePttPcmBuffer;
+    private readonly object _googlePttSync = new();
+    private GoogleTranscriptionMode _googleTranscriptionMode = GoogleTranscriptionMode.Verbatim;
+    private bool _googleBatchDiarization = true;
+    private bool _googleBatchWordTimestamps = true;
+    private string? _lastDetectedTranscriptionLanguage;
+    private bool _providerSupportsStructuredTranscription;
+    private readonly List<SpeakerTranscriptEntry> _transcriptionSpeakerEntries = new();
+    private sealed record SpeakerTranscriptEntry(string? Speaker, string? TimeRange, string Text);
+
     private static readonly List<string> _transcriptionProviders = new() { "OpenAI", "xAI", "Google", "Mistral" };
-    private string _transcriptionProviderString = "OpenAI";
-    private string _transcriptionModelString = nameof(OpenAiTranscriptionModel.GptLiveTranscribe);
+    private static string ResolveDefaultTranscriptionProvider() =>
+        string.IsNullOrEmpty(Environment.GetEnvironmentVariable("OPENAI_API_KEY")) &&
+        (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("GOOGLE_API_KEY")) ||
+         !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("GEMINI_API_KEY")))
+            ? "Google"
+            : "OpenAI";
+    private string _transcriptionProviderString = ResolveDefaultTranscriptionProvider();
+    private List<string> _transcriptionModels = GetTranscriptionModelsForProvider(ResolveDefaultTranscriptionProvider());
+    private string _transcriptionModelString = GetTranscriptionModelsForProvider(ResolveDefaultTranscriptionProvider())[0];
     private bool _includeTranscriptionLogProbabilities = false;
-    private List<string> _transcriptionModels = GetTranscriptionModelsForProvider("OpenAI");
     private static List<string> GetTranscriptionModelsForProvider(string provider) => provider switch
     {
         "xAI" => new() { XaiTranscriptionSettings.DefaultModelId, XaiTranscriptionSettings.LegacyModelId },
-        "Google" => new() { "gemini-3.5-transcribe-live" },
+        "Google" => new() { "gemini-transcribe-live-1", "gemini-transcribe-1", "gemini-3.5-transcribe-live" },
         "Mistral" => new() { MistralRealtimeTranscriptionSettings.DefaultModelId },
         _ => GetSelectableEnumValues<OpenAiTranscriptionModel>().Select(v => v.ToString()).ToList()
     };
     private OpenAiTranscriptionModel SelectedTranscriptionModel => GetSelectedTranscriptionModelOrDefault();
-    private bool SelectedTranscriptionModelSupportsRealtime => _transcriptionProviderString != "OpenAI" || SelectedTranscriptionModel.SupportsRealtimeTranscription();
-    private bool SelectedTranscriptionModelSupportsHttpStreaming => _transcriptionProviderString == "OpenAI" && SelectedTranscriptionModel.SupportsHttpStreamingTranscription();
+    private bool IsGoogleBatchTranscribeModel => _transcriptionProviderString == "Google" && _transcriptionModelString == "gemini-transcribe-1";
+    private bool SelectedTranscriptionModelSupportsRealtime =>
+        !IsGoogleBatchTranscribeModel && (_transcriptionProviderString != "OpenAI" || SelectedTranscriptionModel.SupportsRealtimeTranscription());
+    private bool SelectedTranscriptionModelSupportsHttpStreaming =>
+        (_transcriptionProviderString == "OpenAI" && SelectedTranscriptionModel.SupportsHttpStreamingTranscription()) || IsGoogleBatchTranscribeModel;
     private bool SelectedTranscriptionModelSupportsLogProbabilities => _transcriptionProviderString == "OpenAI" && SelectedTranscriptionModel.SupportsTranscriptionLogProbabilities();
 
     private static List<TEnum> GetSelectableEnumValues<TEnum>() where TEnum : struct, Enum
@@ -1077,10 +1167,23 @@
                 _ => VoiceProviderType.OpenAI
             };
         }
-        var provider = ProviderFactory.CreateProvider(providerType, serverAudio: IsSipMode);
+        IVoiceProvider provider;
+        try
+        {
+            provider = ProviderFactory.CreateProvider(providerType, serverAudio: IsSipMode);
+        }
+        catch (Exception ex)
+        {
+            voiceAssistant = null;
+            _mistralProvider = null;
+            lastConnectionEvent = $"{DateTime.Now:HH:mm:ss} - Provider unavailable: {ex.Message}";
+            Log(LogLevel.Warn, $"Could not initialize provider {providerType}: {ex.Message}");
+            return;
+        }
         _mistralProvider = provider as MistralVoiceProvider;
 
         // Create new VoiceAssistant
+        _providerSupportsStructuredTranscription = provider is IStructuredTranscriptionProvider;
         voiceAssistant = new VoiceAssistant(hardware ?? HardwareAccess, provider, LogAction);
         _assistantUsesSip = hardware != null;
         if (provider is OpenAiDirectLiveVoiceProvider || provider is OpenAiLiveProvider)
@@ -1160,6 +1263,8 @@
         voiceAssistant.OnMicrophoneDevicesChanged = OnMicrophoneDevicesChanged;
         voiceAssistant.OnTranscriptionDelta = OnTranscriptionDelta;
         voiceAssistant.OnTranscriptionCompleted = OnTranscriptionCompleted;
+        voiceAssistant.OnStructuredTranscriptionReceived = OnStructuredTranscriptionReceived;
+        voiceAssistant.OnStructuredTranscriptionProgress = OnStructuredTranscriptionProgress;
 
         Log(LogLevel.Info, $"Voice Assistant recreated with {_selectedProviderString} provider");
     }
@@ -1605,7 +1710,12 @@
         }
         if (_transcriptionProviderString == "Google")
         {
-            return "Google Gemini 3.5 Transcribe Live (models/gemini-3.5-transcribe-live) over Gemini Live API. Use Stream.";
+            return _transcriptionModelString switch
+            {
+                "gemini-transcribe-1" => "Gemini Transcribe 1 (batch generateContent): up to 8h audio, speaker diarization (up to 8 speakers), word timestamps, VERBATIM/SMART. Use Hold or upload a file.",
+                "gemini-transcribe-live-1" => "Gemini Transcribe Live 1 (streaming WebSocket): low-latency live hypotheses & language detection (88 languages). Note: Google BidiGenerateContent does not support diarization; use gemini-transcribe-1 for speaker labels.",
+                _ => "Gemini 3.5 Transcribe Live (previous streaming STT model; prefer gemini-transcribe-live-1). Use Stream."
+            };
         }
         if (_transcriptionProviderString == "Mistral")
         {
@@ -1699,15 +1809,14 @@
     {
         InvokeAsync(() =>
         {
+            if (_providerSupportsStructuredTranscription)
+            {
+                return;
+            }
+
             if (!string.IsNullOrWhiteSpace(transcript))
             {
-                if (_transcriptionCommittedText.Length > 0 &&
-                    !_transcriptionCommittedText.EndsWith("\n", StringComparison.Ordinal))
-                {
-                    _transcriptionCommittedText += "\n";
-                }
-
-                _transcriptionCommittedText += transcript + "\n";
+                AppendCommittedTranscriptLine(transcript);
             }
 
             _pttLiveHypothesisText = transcript;
@@ -1715,6 +1824,123 @@
             _realtimeHypothesisIsFinal = true;
             StateHasChanged();
         });
+    }
+
+    private void OnStructuredTranscriptionProgress(StructuredTranscript transcript)
+    {
+        InvokeAsync(() =>
+        {
+            if (!string.IsNullOrWhiteSpace(transcript.Language))
+            {
+                _lastDetectedTranscriptionLanguage = transcript.Language;
+            }
+
+            var display = transcript.Segments.Any(s => !string.IsNullOrWhiteSpace(s.Speaker))
+                ? transcript.ToSpeakerLabeledText()
+                : transcript.Text;
+            if (!string.IsNullOrEmpty(display))
+            {
+                _pttLiveHypothesisText = display;
+                _pttReceivedText = true;
+                _realtimeHypothesisIsFinal = false;
+                StateHasChanged();
+            }
+        });
+    }
+
+    private void OnStructuredTranscriptionReceived(StructuredTranscript transcript)
+    {
+        InvokeAsync(() =>
+        {
+            if (!string.IsNullOrWhiteSpace(transcript.Language))
+            {
+                _lastDetectedTranscriptionLanguage = transcript.Language;
+            }
+
+            var hasSpeakers = transcript.Segments.Any(s => !string.IsNullOrWhiteSpace(s.Speaker));
+            var display = hasSpeakers ? transcript.ToSpeakerLabeledText() : transcript.Text;
+
+            if (!transcript.IsFinal && !transcript.IsSnapshotComplete)
+            {
+                if (!string.IsNullOrEmpty(display))
+                {
+                    _pttLiveHypothesisText = display;
+                    _pttReceivedText = true;
+                    _realtimeHypothesisIsFinal = false;
+                    StateHasChanged();
+                }
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(display))
+            {
+                return;
+            }
+
+            AppendSpeakerEntries(transcript);
+            AppendCommittedTranscriptLine(display);
+            _pttLiveHypothesisText = display;
+            _pttReceivedText = true;
+            _realtimeHypothesisIsFinal = true;
+            StateHasChanged();
+        });
+    }
+
+    private void AppendCommittedTranscriptLine(string line)
+    {
+        if (_transcriptionCommittedText.Length > 0 &&
+            !_transcriptionCommittedText.EndsWith("\n", StringComparison.Ordinal))
+        {
+            _transcriptionCommittedText += "\n";
+        }
+        _transcriptionCommittedText += line + "\n";
+    }
+
+    private void AppendSpeakerEntries(StructuredTranscript transcript)
+    {
+        if (transcript.Segments.Count > 0)
+        {
+            foreach (var segment in transcript.Segments)
+            {
+                if (string.IsNullOrWhiteSpace(segment.Text)) continue;
+                var speaker = !string.IsNullOrWhiteSpace(segment.Speaker)
+                    ? segment.Speaker
+                    : segment.ChannelIndex.HasValue ? $"channel-{segment.ChannelIndex.Value}" : null;
+                var range = FormatTimeRange(segment.Start, segment.End);
+                _transcriptionSpeakerEntries.Add(new SpeakerTranscriptEntry(speaker, range, segment.Text));
+            }
+        }
+        else if (!string.IsNullOrWhiteSpace(transcript.Text))
+        {
+            _transcriptionSpeakerEntries.Add(new SpeakerTranscriptEntry(
+                null,
+                FormatTimeRange(transcript.AudioStart, transcript.AudioEnd),
+                transcript.Text));
+        }
+    }
+
+    private static string? FormatTimeRange(TimeSpan? start, TimeSpan? end)
+    {
+        if (!start.HasValue && !end.HasValue) return null;
+        string Fmt(TimeSpan ts) => $"{(int)ts.TotalMinutes:D2}:{ts.Seconds:D2}.{ts.Milliseconds / 100}";
+        return start.HasValue && end.HasValue ? $"{Fmt(start.Value)}–{Fmt(end.Value)}"
+            : start.HasValue ? Fmt(start.Value)
+            : Fmt(end!.Value);
+    }
+
+    private static string GetSpeakerBadgeClass(string speaker)
+    {
+        var palette = new[]
+        {
+            "bg-blue-100 text-blue-800",
+            "bg-emerald-100 text-emerald-800",
+            "bg-purple-100 text-purple-800",
+            "bg-amber-100 text-amber-800",
+            "bg-rose-100 text-rose-800",
+            "bg-cyan-100 text-cyan-800"
+        };
+        var hash = Math.Abs(StringComparer.OrdinalIgnoreCase.GetHashCode(speaker));
+        return palette[hash % palette.Length];
     }
 
     private async Task ScrollToBottom()
@@ -1862,7 +2088,7 @@
                 }
 
                 var isTranslate = googleModel is GoogleModel.Gemini4LiveTranslate or GoogleModel.Gemini35LiveTranslatePreview;
-                var isTranscribe = googleModel == GoogleModel.Gemini35TranscribeLive;
+                var isTranscribe = googleModel is GoogleModel.GeminiTranscribeLive1 or GoogleModel.Gemini35TranscribeLive;
                 settings = new GoogleVoiceSettings
                 {
                     Instructions = instructions,
@@ -2189,13 +2415,15 @@
                 },
                 "Google" => new GoogleVoiceSettings
                 {
-                    Model = GoogleModel.Gemini35TranscribeLive,
+                    Model = _transcriptionModelString == "gemini-3.5-transcribe-live"
+                        ? GoogleModel.Gemini35TranscribeLive
+                        : GoogleModel.GeminiTranscribeLive1,
                     ResponseModality = "TEXT",
                     TranscriptionConfig = new AudioTranscriptionConfig
                     {
                         EnableInputTranscription = true,
                         EnableOutputTranscription = false,
-                        LanguageCodes = new List<string> { "de-DE" }
+                        Mode = _googleTranscriptionMode
                     }
                 },
                 "Mistral" => new MistralRealtimeTranscriptionSettings
@@ -2250,6 +2478,25 @@
 
         try
         {
+            if (IsGoogleBatchTranscribeModel)
+            {
+                lock (_googlePttSync)
+                {
+                    _googlePttPcmBuffer?.Dispose();
+                    _googlePttPcmBuffer = new MemoryStream();
+                }
+
+                await HardwareAccess.InitAudioAsync();
+                if (!string.IsNullOrEmpty(selectedMicrophoneId))
+                {
+                    await SetSelectedMicrophoneAsync(selectedMicrophoneId, "google-batch-ptt");
+                }
+                await HardwareAccess.StartRecordingAudio(OnGooglePttAudioReceived, AudioSampleRate.Rate16000);
+                _pttLiveHypothesisText = "Recording for Gemini Transcribe 1 (release to transcribe with speaker diarization)...";
+                await InvokeAsync(StateHasChanged);
+                return;
+            }
+
             await StopPttLiveTranscriptionAsync();
 
             _pttLiveTranscriptionCts = new CancellationTokenSource();
@@ -2257,6 +2504,7 @@
                 HardwareAccess,
                 BuildPttLiveTranscriptionOptions(),
                 logAction: Log);
+            _pttLiveTranscriber.OnStructuredTranscriptionReceived = OnStructuredTranscriptionReceived;
 
             _pttLiveTranscriptionTask = _pttLiveTranscriber.TranscribeLive(
                 OnPttLiveTextChunk,
@@ -2282,6 +2530,29 @@
         {
             _isPttProcessing = true;
             await InvokeAsync(StateHasChanged);
+
+            if (IsGoogleBatchTranscribeModel)
+            {
+                await HardwareAccess.StopRecordingAudio();
+                byte[] pcmBytes;
+                lock (_googlePttSync)
+                {
+                    pcmBytes = _googlePttPcmBuffer?.ToArray() ?? Array.Empty<byte>();
+                    _googlePttPcmBuffer?.Dispose();
+                    _googlePttPcmBuffer = null;
+                }
+
+                if (pcmBytes.Length > 0)
+                {
+                    var wav = EncodePcm16ToWav(pcmBytes, 16000);
+                    await TranscribeWithGoogleBatchAsync(wav, "audio/wav");
+                }
+                else
+                {
+                    _pttLiveHypothesisText = string.Empty;
+                }
+                return;
+            }
 
             await StopPttLiveTranscriptionAsync();
 
@@ -2379,6 +2650,108 @@
     {
         _transcriptionCommittedText = string.Empty;
         _pttLiveHypothesisText = string.Empty;
+        _lastDetectedTranscriptionLanguage = null;
+        _transcriptionSpeakerEntries.Clear();
+    }
+
+    private void OnGooglePttAudioReceived(object sender, MicrophoneAudioReceivedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(e.Base64EncodedPcm16Audio)) return;
+        try
+        {
+            var chunk = Convert.FromBase64String(e.Base64EncodedPcm16Audio);
+            lock (_googlePttSync)
+            {
+                _googlePttPcmBuffer?.Write(chunk, 0, chunk.Length);
+            }
+        }
+        catch { }
+    }
+
+    private async Task OnGoogleBatchAudioFileSelected(InputFileChangeEventArgs e)
+    {
+        if (_isPttRecording || _isPttProcessing) return;
+        var file = e.File;
+        if (file == null) return;
+
+        _isPttProcessing = true;
+        _pttLiveHypothesisText = $"Uploading & transcribing {file.Name} with Gemini Transcribe 1...";
+        await InvokeAsync(StateHasChanged);
+
+        try
+        {
+            const long maxBytes = 25L * 1024 * 1024;
+            await using var stream = file.OpenReadStream(maxBytes);
+            using var ms = new MemoryStream();
+            await stream.CopyToAsync(ms);
+            var mime = string.IsNullOrWhiteSpace(file.ContentType) ? "audio/wav" : file.ContentType;
+            await TranscribeWithGoogleBatchAsync(ms.ToArray(), mime);
+        }
+        catch (Exception ex)
+        {
+            Log(LogLevel.Error, $"Google batch file transcription error: {ex.Message}");
+            _pttLiveHypothesisText = $"Error: {ex.Message}";
+        }
+        finally
+        {
+            _isPttProcessing = false;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private async Task TranscribeWithGoogleBatchAsync(byte[] audioBytes, string mimeType)
+    {
+        using var client = new GoogleTranscriptionClient(logAction: Log);
+        var result = await client.TranscribeAsync(
+            audioBytes,
+            mimeType,
+            new GoogleTranscriptionSettings
+            {
+                Model = GoogleBatchTranscriptionModel.GeminiTranscribe1,
+                Mode = _googleTranscriptionMode,
+                Diarization = _googleBatchDiarization,
+                WordTimestamps = _googleBatchWordTimestamps
+            });
+
+        _lastDetectedTranscriptionLanguage = result.Language;
+        var display = result.Transcript.Segments.Any(s => !string.IsNullOrWhiteSpace(s.Speaker))
+            ? result.Transcript.ToSpeakerLabeledText()
+            : result.Text;
+
+        AppendSpeakerEntries(result.Transcript);
+        if (!string.IsNullOrWhiteSpace(display))
+        {
+            AppendCommittedTranscriptLine(display);
+        }
+
+        _pttLiveHypothesisText = string.IsNullOrWhiteSpace(display)
+            ? "(No speech detected)"
+            : display;
+        _pttReceivedText = !string.IsNullOrWhiteSpace(display);
+        _realtimeHypothesisIsFinal = true;
+        Log(LogLevel.Info, $"Google batch transcription finished: lang={result.Language}, segments={result.Transcript.Segments.Count}");
+    }
+
+    private static byte[] EncodePcm16ToWav(byte[] pcmData, int sampleRate)
+    {
+        using var ms = new MemoryStream(44 + pcmData.Length);
+        using var writer = new BinaryWriter(ms, Encoding.ASCII, leaveOpen: true);
+        writer.Write("RIFF"u8);
+        writer.Write(36 + pcmData.Length);
+        writer.Write("WAVE"u8);
+        writer.Write("fmt "u8);
+        writer.Write(16);
+        writer.Write((short)1); // PCM
+        writer.Write((short)1); // mono
+        writer.Write(sampleRate);
+        writer.Write(sampleRate * 2);
+        writer.Write((short)2);
+        writer.Write((short)16);
+        writer.Write("data"u8);
+        writer.Write(pcmData.Length);
+        writer.Write(pcmData);
+        writer.Flush();
+        return ms.ToArray();
     }
 
     private void OnTranscriptionProviderChanged(ChangeEventArgs e)

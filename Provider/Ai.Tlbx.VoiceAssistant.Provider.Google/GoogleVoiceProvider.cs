@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net.WebSockets;
@@ -19,12 +20,11 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google
     /// <summary>
     /// Google Gemini Live API provider implementation for real-time conversation via WebSocket.
     /// </summary>
-    public sealed class GoogleVoiceProvider : IVoiceProvider
+    public sealed class GoogleVoiceProvider : IVoiceProvider, IStructuredTranscriptionProvider, IStructuredTranscriptionProgressProvider
     {
         private const int CONNECTION_TIMEOUT_MS = 10000;
         private const int SETUP_TIMEOUT_MS = 10000;
         private const int AUDIO_BUFFER_SIZE = 32384;
-        private const string AUDIO_MIME_TYPE = "audio/pcm;rate=16000";
         private const int AUDIO_TX_LOG_INTERVAL = 100;
         private const int AUDIO_RX_LOG_INTERVAL = 50;
         private const int MESSAGE_LOG_TRUNCATE_LENGTH = 300;
@@ -45,6 +45,10 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google
         private readonly StringBuilder _currentTranscript = new();
         private readonly StringBuilder _currentModelText = new();
         private readonly StringBuilder _currentUserTranscript = new();
+        private string? _currentUserLanguage;
+        private string? _currentUserSpeaker;
+        private TimeSpan? _currentActivityStart;
+        private TimeSpan? _currentActivityEnd;
         private readonly Dictionary<string, string> _pendingToolCalls = new();
         private int _audioTxCount = 0;
         private int _audioRxCount = 0;
@@ -65,9 +69,9 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google
         public bool IsConnected => _webSocket?.State == WebSocketState.Open && _setupComplete;
 
         /// <summary>
-        /// Gets the required input audio sample rate for Google (16kHz).
+        /// Gets the required input audio sample rate for Google (16kHz default; 8kHz also supported on Gemini Transcribe Live 1).
         /// </summary>
-        public AudioSampleRate RequiredInputSampleRate => AudioSampleRate.Rate16000;
+        public AudioSampleRate RequiredInputSampleRate => _settings?.InputSampleRate ?? AudioSampleRate.Rate16000;
 
         /// <summary>
         /// Callback invoked when a message is received from the AI provider.
@@ -105,6 +109,23 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google
         public Action<UsageReport>? OnUsageReceived { get; set; }
         public Action<string>? OnTranscriptionDelta { get; set; }
         public Action<string>? OnTranscriptionCompleted { get; set; }
+
+        /// <summary>
+        /// Callback invoked when a rolling interim hypothesis (<c>interimInputTranscription</c>) is received
+        /// from streaming transcription models such as <see cref="GoogleModel.GeminiTranscribeLive1"/>.
+        /// Each invocation carries the full current hypothesis (not an append-only delta).
+        /// </summary>
+        public Action<string>? OnInterimTranscriptionReceived { get; set; }
+
+        /// <summary>
+        /// Callback invoked when a finalized structured transcript (with language and voice-activity timing metadata) is available.
+        /// </summary>
+        public Action<StructuredTranscript>? OnStructuredTranscriptionReceived { get; set; }
+
+        /// <summary>
+        /// Callback invoked when a rolling interim hypothesis is available as a non-final <see cref="StructuredTranscript"/>.
+        /// </summary>
+        public Action<StructuredTranscript>? OnStructuredTranscriptionProgress { get; set; }
 
         /// <summary>
         /// Initializes a new instance of the <see cref="GoogleVoiceProvider"/> class.
@@ -266,7 +287,7 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google
                     {
                         Audio = new Blob
                         {
-                            MimeType = AUDIO_MIME_TYPE,
+                            MimeType = $"audio/pcm;rate={(int)RequiredInputSampleRate}",
                             Data = base64Audio
                         }
                     }
@@ -403,8 +424,68 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google
             _logAction(LogLevel.Info, "Sent Gemini 4 Live contextUpdate");
         }
 
+        /// <summary>
+        /// Signals the end of the current audio stream (<c>realtimeInput.audioStreamEnd</c>) so Google Live
+        /// can flush any pending transcription or response without closing the WebSocket session.
+        /// </summary>
+        public async Task SendAudioStreamEndAsync()
+        {
+            if (!IsConnected)
+            {
+                return;
+            }
+
+            await SendMessageAsync(new RealtimeInputMessage
+            {
+                RealtimeInput = new RealtimeInput
+                {
+                    AudioStreamEnd = true
+                }
+            });
+            _logAction(LogLevel.Info, "Sent Google Live audioStreamEnd");
+        }
+
+        internal static bool IsTranscribeLiveModel(GoogleModel model) =>
+            model is GoogleModel.GeminiTranscribeLive1 or GoogleModel.Gemini35TranscribeLive;
+
         private static void ValidateSettings(GoogleVoiceSettings settings)
         {
+            if (settings.InputSampleRate != AudioSampleRate.Rate16000)
+            {
+                if (settings.InputSampleRate == AudioSampleRate.Rate8000 && settings.Model == GoogleModel.GeminiTranscribeLive1)
+                {
+                    // Supported 8 kHz telephony PCM on Gemini Transcribe Live 1.
+                }
+                else
+                {
+                    throw new ArgumentException(
+                        $"InputSampleRate {settings.InputSampleRate} is not supported for {settings.Model}. Use Rate16000 (or Rate8000 for GeminiTranscribeLive1).");
+                }
+            }
+
+            if (settings.TranscriptionConfig.CustomVocabulary is { Count: > AudioTranscriptionConfig.MaxCustomVocabularyTerms })
+            {
+                throw new ArgumentException(
+                    $"CustomVocabulary supports at most {AudioTranscriptionConfig.MaxCustomVocabularyTerms} terms.");
+            }
+
+            if (!string.IsNullOrEmpty(settings.TranscriptionConfig.SourceText) &&
+                Encoding.UTF8.GetByteCount(settings.TranscriptionConfig.SourceText) > 65536)
+            {
+                throw new ArgumentException("TranscriptionConfig.SourceText must not exceed 64 KB.");
+            }
+
+            if (settings.TranscriptionConfig.Diarization == true)
+            {
+                throw new ArgumentException(
+                    "Speaker diarization is not supported by Google's Live BidiGenerateContent API. Use GoogleTranscriptionClient with GeminiTranscribe1 for diarized transcription.");
+            }
+
+            if (settings.TranscriptionConfig.WordTimestamps == true)
+            {
+                throw new ArgumentException(
+                    "Word timestamps are not supported by Google's Live BidiGenerateContent API. Use GoogleTranscriptionClient with GeminiTranscribe1 for word-level timestamps.");
+            }
             if (settings.Model == GoogleModel.Gemini4Live)
             {
                 if (settings.ResponseModality != "AUDIO") throw new ArgumentException("Gemini 4 Live requires AUDIO; enable output transcription for text.");
@@ -488,6 +569,10 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google
             _currentTranscript.Clear();
             _currentModelText.Clear();
             _currentUserTranscript.Clear();
+            _currentUserLanguage = null;
+            _currentUserSpeaker = null;
+            _currentActivityStart = null;
+            _currentActivityEnd = null;
             _pendingToolCalls.Clear();
             _audioTxCount = 0;
             _audioRxCount = 0;
@@ -525,7 +610,7 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google
 
             var voiceName = _settings.Voice.ToString();
 
-            var isTranscribeLive = _settings.Model == GoogleModel.Gemini35TranscribeLive;
+            var isTranscribeLive = IsTranscribeLiveModel(_settings.Model);
             var isTranslateLive = _settings.Model is GoogleModel.Gemini4LiveTranslate or GoogleModel.Gemini35LiveTranslatePreview;
             var responseModality = isTranscribeLive ? "TEXT" : _settings.ResponseModality;
 
@@ -577,14 +662,23 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google
             object? inputAudioTranscription = null;
             if (isTranscribeLive || _settings.TranscriptionConfig.EnableInputTranscription)
             {
+                var tc = _settings.TranscriptionConfig;
                 var hasCustomTranscriptionConfig =
-                    (_settings.TranscriptionConfig.LanguageCodes?.Count ?? 0) > 0 ||
-                    (_settings.TranscriptionConfig.CustomVocabulary?.Count ?? 0) > 0;
+                    (tc.LanguageCodes?.Count ?? 0) > 0 ||
+                    (tc.CustomVocabulary?.Count ?? 0) > 0 ||
+                    tc.Mode.HasValue ||
+                    !string.IsNullOrEmpty(tc.SourceText) ||
+                    tc.WordTimestamps.HasValue ||
+                    tc.Diarization.HasValue;
                 inputAudioTranscription = hasCustomTranscriptionConfig
                     ? new InputAudioTranscriptionConfig
                     {
-                        LanguageCodes = _settings.TranscriptionConfig.LanguageCodes is { Count: > 0 } codes ? codes : null,
-                        CustomVocabulary = _settings.TranscriptionConfig.CustomVocabulary is { Count: > 0 } vocab ? vocab : null
+                        LanguageCodes = tc.LanguageCodes is { Count: > 0 } codes ? codes : null,
+                        CustomVocabulary = tc.CustomVocabulary is { Count: > 0 } vocab ? vocab : null,
+                        Mode = tc.Mode?.ToApiString(),
+                        SourceText = string.IsNullOrEmpty(tc.SourceText) ? null : tc.SourceText,
+                        WordTimestamp = tc.WordTimestamps,
+                        Diarization = tc.Diarization
                     }
                     : new EmptyObject();
             }
@@ -665,9 +759,13 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google
 
         private void HandleUsageMetadata(JsonElement usageMetadata)
         {
+            var operationType = _settings != null && IsTranscribeLiveModel(_settings.Model)
+                ? UsageOperationType.Transcription
+                : UsageOperationType.VoiceResponse;
             var report = GoogleLiveUsageMapper.CreateUsageReport(
                 usageMetadata,
-                _settings?.GetModelId());
+                _settings?.GetModelId(),
+                operationType);
 
             if (report.HasUsage)
             {
@@ -887,6 +985,11 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google
                     return;
                 }
 
+                if (root.TryGetProperty("voiceActivity", out var voiceActivity))
+                {
+                    HandleVoiceActivity(voiceActivity);
+                }
+
                 if (root.TryGetProperty("serverContent", out var serverContent))
                 {
                     await HandleServerContent(serverContent);
@@ -944,14 +1047,57 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google
                 if (InteractionStatus != null) OnInteractionStatusChanged?.Invoke(InteractionStatus);
             }
 
-            if (serverContent.TryGetProperty("generationComplete", out var generationComplete) && generationComplete.GetBoolean())
+            if (serverContent.TryGetProperty("interimInputTranscription", out var interimInput))
             {
-                _logAction(LogLevel.Info, "[GENERATION] Model generation complete; playback may still be draining");
-                OnStatusChanged?.Invoke("Generation complete");
+                if (interimInput.TryGetProperty("text", out var interimTextProp))
+                {
+                    var interimText = interimTextProp.GetString();
+                    if (!string.IsNullOrEmpty(interimText))
+                    {
+                        var interimLanguage = interimInput.TryGetProperty("languageCode", out var langProp) && langProp.ValueKind == JsonValueKind.String
+                            ? langProp.GetString()
+                            : _currentUserLanguage;
+                        var interimSpeaker = interimInput.TryGetProperty("speakerLabel", out var spkProp) && spkProp.ValueKind == JsonValueKind.String
+                            ? spkProp.GetString()
+                            : _currentUserSpeaker;
+                        OnInterimTranscriptionReceived?.Invoke(interimText);
+                        OnStructuredTranscriptionProgress?.Invoke(new StructuredTranscript
+                        {
+                            ProviderId = "google",
+                            ModelId = _settings?.GetModelId(),
+                            Text = interimText,
+                            Language = interimLanguage,
+                            IsFinal = false,
+                            IsSpeechFinal = false,
+                            AudioStart = _currentActivityStart,
+                            Segments = !string.IsNullOrWhiteSpace(interimSpeaker)
+                                ? [new TranscriptSegment { Text = interimText, Speaker = interimSpeaker, LocalSpeaker = interimSpeaker, SpeakerScope = TranscriptSpeakerScope.Request }]
+                                : Array.Empty<TranscriptSegment>()
+                        });
+                    }
+                }
             }
 
             if (serverContent.TryGetProperty("inputTranscription", out var inputTranscription))
             {
+                if (inputTranscription.TryGetProperty("languageCode", out var langProp) && langProp.ValueKind == JsonValueKind.String)
+                {
+                    var langValue = langProp.GetString();
+                    if (!string.IsNullOrWhiteSpace(langValue))
+                    {
+                        _currentUserLanguage = langValue;
+                    }
+                }
+
+                if (inputTranscription.TryGetProperty("speakerLabel", out var speakerProp) && speakerProp.ValueKind == JsonValueKind.String)
+                {
+                    var speakerValue = speakerProp.GetString();
+                    if (!string.IsNullOrWhiteSpace(speakerValue))
+                    {
+                        _currentUserSpeaker = speakerValue;
+                    }
+                }
+
                 if (inputTranscription.TryGetProperty("text", out var inputText))
                 {
                     var textValue = inputText.GetString();
@@ -969,6 +1115,20 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google
                 {
                     FlushUserTranscript();
                 }
+                else if (_settings != null && IsTranscribeLiveModel(_settings.Model) && _currentUserTranscript.Length > 0)
+                {
+                    FlushUserTranscript();
+                }
+            }
+
+            if (serverContent.TryGetProperty("generationComplete", out var generationComplete) && generationComplete.GetBoolean())
+            {
+                _logAction(LogLevel.Info, "[GENERATION] Model generation complete; playback may still be draining");
+                if (_settings != null && IsTranscribeLiveModel(_settings.Model))
+                {
+                    FlushUserTranscript();
+                }
+                OnStatusChanged?.Invoke("Generation complete");
             }
 
             if (serverContent.TryGetProperty("outputTranscription", out var outputTranscription))
@@ -1080,6 +1240,56 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google
             }
         }
 
+        private void HandleVoiceActivity(JsonElement voiceActivity)
+        {
+            if (voiceActivity.ValueKind != JsonValueKind.Object ||
+                !voiceActivity.TryGetProperty("type", out var typeProp) ||
+                typeProp.ValueKind != JsonValueKind.String)
+            {
+                return;
+            }
+
+            var type = typeProp.GetString();
+            TimeSpan? offset = null;
+            if (voiceActivity.TryGetProperty("audioOffset", out var offsetProp) && offsetProp.ValueKind == JsonValueKind.String)
+            {
+                offset = ParseProtobufDuration(offsetProp.GetString());
+            }
+
+            if (string.Equals(type, "ACTIVITY_START", StringComparison.OrdinalIgnoreCase))
+            {
+                _currentActivityStart = offset;
+                _currentActivityEnd = null;
+            }
+            else if (string.Equals(type, "ACTIVITY_END", StringComparison.OrdinalIgnoreCase))
+            {
+                _currentActivityEnd = offset;
+                if (_settings != null && IsTranscribeLiveModel(_settings.Model) && _currentUserTranscript.Length > 0)
+                {
+                    FlushUserTranscript();
+                }
+            }
+        }
+
+        internal static TimeSpan? ParseProtobufDuration(string? value)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return null;
+            }
+
+            var trimmed = value.Trim();
+            if (trimmed.EndsWith('s') || trimmed.EndsWith('S'))
+            {
+                trimmed = trimmed[..^1];
+            }
+
+            return double.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds) &&
+                !double.IsNaN(seconds) && !double.IsInfinity(seconds)
+                    ? TimeSpan.FromSeconds(seconds)
+                    : null;
+        }
+
         private void FlushUserTranscript()
         {
             if (_currentUserTranscript.Length == 0)
@@ -1088,8 +1298,12 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google
             }
 
             var userMessage = _currentUserTranscript.ToString();
+            var language = _currentUserLanguage;
+            var speaker = _currentUserSpeaker;
+            var audioStart = _currentActivityStart;
+            var audioEnd = _currentActivityEnd;
             _logAction(LogLevel.Info, $"[USER-COMPLETE] {userMessage}");
-            if (_settings?.Model == GoogleModel.Gemini35TranscribeLive && OnTranscriptionCompleted != null)
+            if (_settings != null && IsTranscribeLiveModel(_settings.Model) && OnTranscriptionCompleted != null)
             {
                 OnTranscriptionCompleted.Invoke(userMessage);
             }
@@ -1097,7 +1311,33 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google
             {
                 OnMessageReceived?.Invoke(ChatMessage.CreateUserMessage(userMessage));
             }
+
+            OnStructuredTranscriptionReceived?.Invoke(new StructuredTranscript
+            {
+                ProviderId = "google",
+                ModelId = _settings?.GetModelId(),
+                Text = userMessage,
+                Language = language,
+                IsFinal = true,
+                IsSpeechFinal = true,
+                AudioStart = audioStart,
+                AudioEnd = audioEnd,
+                Segments = !string.IsNullOrWhiteSpace(speaker)
+                    ? [new TranscriptSegment
+                    {
+                        Text = userMessage,
+                        Speaker = speaker,
+                        LocalSpeaker = speaker,
+                        SpeakerScope = TranscriptSpeakerScope.Request,
+                        Start = audioStart,
+                        End = audioEnd
+                    }]
+                    : Array.Empty<TranscriptSegment>()
+            });
+
             _currentUserTranscript.Clear();
+            _currentUserLanguage = null;
+            _currentUserSpeaker = null;
         }
 
         private void FlushAssistantMessage()

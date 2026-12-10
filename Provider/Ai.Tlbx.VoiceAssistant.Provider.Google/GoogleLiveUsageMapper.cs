@@ -9,7 +9,10 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google;
 /// </summary>
 public static class GoogleLiveUsageMapper
 {
-    public static UsageReport CreateUsageReport(JsonElement usageMetadata, string? modelId = null)
+    public static UsageReport CreateUsageReport(
+        JsonElement usageMetadata,
+        string? modelId = null,
+        UsageOperationType operationType = UsageOperationType.VoiceResponse)
     {
         var promptTokens = TryGetInt32(usageMetadata, "promptTokenCount");
         var responseTokens =
@@ -22,11 +25,18 @@ public static class GoogleLiveUsageMapper
         var responseDetails = GetModalityDetails(usageMetadata, "responseTokensDetails");
         var cacheDetails = GetModalityDetails(usageMetadata, "cacheTokensDetails");
 
+        var serviceTier = usageMetadata.ValueKind == JsonValueKind.Object &&
+            usageMetadata.TryGetProperty("serviceTier", out var tierProp) &&
+            tierProp.ValueKind == JsonValueKind.String
+                ? tierProp.GetString()
+                : null;
+
         return new UsageReport
         {
             ProviderId = "google",
             ModelId = modelId,
-            OperationType = UsageOperationType.VoiceResponse,
+            ServiceTier = serviceTier,
+            OperationType = operationType,
             MeasurementSource = UsageMeasurementSource.ProviderReported,
             InputTokens = promptDetails.HasValues ? promptDetails.Text : promptTokens,
             InputAudioTokens = promptDetails.Audio,

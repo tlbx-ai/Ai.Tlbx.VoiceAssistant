@@ -130,6 +130,7 @@ internal static class ProviderUpdateTests
         VerifyCosts();
         await VerifyAsyncGoogleToolsAsync();
         await GoogleEndpointTests.RunAsync();
+        await GoogleTranscribeTests.RunAsync();
         Console.WriteLine("Provider updates passed: model IDs, stable enums, background tools, interaction status, cumulative/duplicate billing and modality/cache prices.");
     }
 

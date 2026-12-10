@@ -1,8 +1,8 @@
 <Project>
   <!-- Centralized version management for all projects -->
   <PropertyGroup>
-    <Version>11.16.0</Version>
-    <PackageReleaseNotes>Audio stitching, VAD, startup latency, and GPT-Live handoff improvements: add batched JSInterop playback coalescing (playAudioBatch) and adaptive mid-stream jitter prebuffering in PlaybackProcessor; replace AudioRecorderProcessor per-quantum array allocations with a fixed ringbuffer and 2nd-order Butterworth anti-aliasing filter; disable destructive default mic compressor chain so browser AEC/NS/AGC preserves SNR for server VAD; tune default VAD silence/padding/threshold settings across OpenAI, Google, and xAI; increase Windows WinMM playback buffers and add 80 ms prebuffer; remove 500 ms dummy microphone startup test, parallelize VoiceAssistant hardware init with provider connect, and add bounded ICE gathering cutoff for GPT-Live WebRTC; optimize GPT-Live Agent Handoff with low default reasoning effort, non-blocking initial context, merged transcript fragments, whitespace-delta filtering, and Supersede behavior.</PackageReleaseNotes>
+    <Version>11.17.0</Version>
+    <PackageReleaseNotes>Add Google Gemini Transcribe 1 (models/gemini-transcribe-1) and Gemini Transcribe Live 1 (models/gemini-transcribe-live-1) support: add GoogleModel.GeminiTranscribeLive1 with 8 kHz telephony and 16 kHz PCM input (AudioSampleRate.Rate8000), VERBATIM/SMART transcription modes, custom vocabulary up to 1,000 terms, interimInputTranscription streaming callbacks, IStructuredTranscriptionProvider/IStructuredTranscriptionProgressProvider implementation, and voiceActivity offset tracking; add AOT-safe GoogleTranscriptionClient for batch/prerecorded audio (inline, Gemini Files API resumable upload up to 8 hours, and Vertex AI GCS URIs) with word-level timestamps, speaker diarization, language detection, and UsageReport/VoiceCostCalculator pricing; fix SpeechSensitivity.MEDIUM serialization to Google's valid UNSPECIFIED enum value.</PackageReleaseNotes>
     <AssemblyVersion>$(Version)</AssemblyVersion>
     <FileVersion>$(Version)</FileVersion>
     

@@ -31,6 +31,24 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google.Extensions
         }
 
         /// <summary>
+        /// Registers <see cref="GoogleTranscriptionClient"/> for batch/prerecorded audio transcription
+        /// with models such as <see cref="GoogleBatchTranscriptionModel.GeminiTranscribe1"/>.
+        /// </summary>
+        /// <param name="services">The service collection.</param>
+        /// <param name="apiKey">Optional Google API key. If not provided, uses GOOGLE_API_KEY or GEMINI_API_KEY.</param>
+        /// <returns>The service collection for method chaining.</returns>
+        public static IServiceCollection AddGoogleTranscriptionClient(this IServiceCollection services, string? apiKey = null)
+        {
+            services.AddSingleton(provider =>
+            {
+                var logAction = provider.GetService<Action<LogLevel, string>>();
+                return new GoogleTranscriptionClient(apiKey, logAction: logAction);
+            });
+
+            return services;
+        }
+
+        /// <summary>
         /// Creates default Google Gemini voice settings for voice assistant configuration.
         /// </summary>
         /// <param name="instructions">Custom instructions for the AI assistant.</param>

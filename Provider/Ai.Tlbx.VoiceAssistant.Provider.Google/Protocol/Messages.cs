@@ -67,6 +67,18 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google.Protocol
 
         [JsonPropertyName("customVocabulary")]
         public List<string>? CustomVocabulary { get; set; }
+
+        [JsonPropertyName("mode")]
+        public string? Mode { get; set; }
+
+        [JsonPropertyName("sourceText")]
+        public string? SourceText { get; set; }
+
+        [JsonPropertyName("wordTimestamp")]
+        public bool? WordTimestamp { get; set; }
+
+        [JsonPropertyName("diarization")]
+        public bool? Diarization { get; set; }
     }
 
     public class HistoryConfig

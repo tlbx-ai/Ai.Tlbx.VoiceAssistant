@@ -21,8 +21,12 @@ if (OpenAiVoiceCatalog.GetVoices("gpt-live-1.1").Count != 38) throw new InvalidO
 _ = new Ai.Tlbx.VoiceAssistant.Provider.Mistral.MistralRealtimeTranscriptionSettings();
 _ = GoogleModel.Gemini4Live.ToApiString();
 _ = GoogleModel.Gemini4LiveTranslate.ToApiString();
+_ = GoogleModel.GeminiTranscribeLive1.ToApiString();
 _ = GoogleModel.Gemini35LiveTranslatePreview.ToApiString();
 _ = GoogleModel.Gemini35TranscribeLive.ToApiString();
+_ = GoogleBatchTranscriptionModel.GeminiTranscribe1.ToApiString();
+_ = new GoogleTranscriptionSettings { Mode = GoogleTranscriptionMode.Smart, WordTimestamps = true, Diarization = true };
+using var _googleBatchAot = new GoogleTranscriptionClient("aot-contract-no-network");
 var hybridJournal = new OpenAiLiveToolJournal();
 var hybridContext = new OpenAiLiveBackendContext("aot", new("aot-job", "client", 0, null), new(), [], [],
     (_, _) => Task.CompletedTask, _ => { }) { ToolJournal = hybridJournal, GetLatestTranscript = () => new() };

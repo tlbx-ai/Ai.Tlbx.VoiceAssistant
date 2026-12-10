@@ -149,6 +149,11 @@ namespace Ai.Tlbx.VoiceAssistant
         /// </summary>
         public Action<StructuredTranscript>? OnStructuredTranscriptionReceived { get; set; }
 
+        /// <summary>
+        /// Callback that fires when a provider exposes non-final rolling transcription progress (such as Gemini <c>interimInputTranscription</c>).
+        /// </summary>
+        public Action<StructuredTranscript>? OnStructuredTranscriptionProgress { get; set; }
+
         // Public properties
         /// <summary>
         /// Gets a value indicating whether the voice assistant is initialized.
@@ -1057,6 +1062,14 @@ namespace Ai.Tlbx.VoiceAssistant
                     OnStructuredTranscriptionReceived?.Invoke(transcript);
                 };
             }
+
+            if (_provider is IStructuredTranscriptionProgressProvider structuredProgressProvider)
+            {
+                structuredProgressProvider.OnStructuredTranscriptionProgress = transcript =>
+                {
+                    OnStructuredTranscriptionProgress?.Invoke(transcript);
+                };
+            }
         }
 
         private int _audioReceivedCount = 0;
@@ -1169,6 +1182,10 @@ namespace Ai.Tlbx.VoiceAssistant
                     if (_provider is IStructuredTranscriptionProvider structuredProvider)
                     {
                         structuredProvider.OnStructuredTranscriptionReceived = null;
+                    }
+                    if (_provider is IStructuredTranscriptionProgressProvider structuredProgressProvider)
+                    {
+                        structuredProgressProvider.OnStructuredTranscriptionProgress = null;
                     }
                     await _provider.DisposeAsync();
                 }

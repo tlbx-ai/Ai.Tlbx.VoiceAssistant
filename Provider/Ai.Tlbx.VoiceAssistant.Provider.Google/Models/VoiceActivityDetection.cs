@@ -98,7 +98,15 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google.Models
     {
         public static string ToApiString(this SpeechSensitivity sensitivity, bool isStartOfSpeech)
         {
-            return $"{(isStartOfSpeech ? "START" : "END")}_SENSITIVITY_{sensitivity}";
+            var prefix = isStartOfSpeech ? "START" : "END";
+            return sensitivity switch
+            {
+                SpeechSensitivity.HIGH => $"{prefix}_SENSITIVITY_HIGH",
+                SpeechSensitivity.LOW => $"{prefix}_SENSITIVITY_LOW",
+                // Google's StartSensitivity/EndSensitivity enums only define UNSPECIFIED, HIGH, and LOW.
+                SpeechSensitivity.MEDIUM => $"{prefix}_SENSITIVITY_UNSPECIFIED",
+                _ => $"{prefix}_SENSITIVITY_UNSPECIFIED"
+            };
         }
 
         public static string ToApiString(this ActivityHandling handling)

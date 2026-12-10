@@ -129,6 +129,8 @@ public static class VoiceCostCalculator
             ("openai", "gpt-6-astra") => new() { TextInput = 20, CachedTextInput = 2, CacheWrite = 25, TextOutput = 75, SourceUrl = openai },
             ("google", "gemini-4-live" or "gemini-3.8-live" or "gemini-3.8-live-extended-thinking" or "gemini-3.1-flash-live-preview") => new() { TextInput = .75m, TextOutput = 4.5m, AudioInput = 3, AudioOutput = 12, ImageInput = 1, SourceUrl = "https://ai.google.dev/gemini-api/docs/pricing" },
             ("google", "gemini-4-live-translate" or "gemini-3.5-transcribe-live" or "gemini-3.5-live-translate-preview") => new() { AudioInput = 3.5m, TextOutput = 21m, AudioOutput = 21m, SourceUrl = "https://ai.google.dev/gemini-api/docs/pricing" },
+            ("google", "gemini-transcribe-1") => new() { AudioInput = 1.25m, TextOutput = 7.50m, SourceUrl = "https://ai.google.dev/gemini-api/docs/pricing" },
+            ("google", "gemini-transcribe-live-1") => new() { AudioInput = 2.50m, TextOutput = 15.0m, SourceUrl = "https://ai.google.dev/gemini-api/docs/pricing" },
             ("google", "gemini-2.5-flash-native-audio-latest" or "gemini-2.5-flash-native-audio-preview-12-2025") => new() { TextInput = .5m, TextOutput = 2, AudioInput = 3, AudioOutput = 12, ImageInput = 3, SourceUrl = "https://ai.google.dev/gemini-api/docs/pricing" },
             ("openai", "gpt-live-transcribe" or "gpt-realtime-whisper") => new() { InputAudioMinute = .017m, SourceUrl = openai },
             ("openai", "gpt-transcribe") => new() { InputAudioMinute = .0045m, SourceUrl = openai },

@@ -14,6 +14,9 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google.Models
         /// <summary>Stable Gemini 4 Live Translate real-time speech-to-speech translation model across 70+ languages with instant voice replication.</summary>
         Gemini4LiveTranslate = 105,
 
+        /// <summary>Production Gemini Transcribe Live 1 streaming speech-to-text model (88 languages, 8 kHz telephony and 16 kHz PCM, custom vocabulary up to 1,000 terms, interim hypotheses, language detection).</summary>
+        GeminiTranscribeLive1 = 106,
+
         /// <summary>Low-latency stable native audio with asynchronous function calling.</summary>
         Gemini38Live = 100,
 
@@ -89,6 +92,7 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google.Models
             {
                 GoogleModel.Gemini4Live => "models/gemini-4-live",
                 GoogleModel.Gemini4LiveTranslate => "models/gemini-4-live-translate",
+                GoogleModel.GeminiTranscribeLive1 => "models/gemini-transcribe-live-1",
                 GoogleModel.Gemini38Live => "models/gemini-3.8-live",
                 GoogleModel.Gemini38LiveExtendedThinking => "models/gemini-3.8-live-extended-thinking",
                 GoogleModel.Gemini35TranscribeLive => "models/gemini-3.5-transcribe-live",
