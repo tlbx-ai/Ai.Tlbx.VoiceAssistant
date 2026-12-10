@@ -23,9 +23,207 @@ internal static class GoogleTranscribeTests
     {
         VerifyModelIdsAndPricing();
         VerifyValidationRules();
+        VerifySmartModeConstraints();
         await VerifyLiveTranscribeMessageHandlingAsync();
         await VerifyBatchTranscribeHttpContractAsync();
+        await VerifyMultiChunkDiarizationAndSessionSpeakerAnnotationsAsync();
+        await VerifyHttpLiveTranscriberRolloverAsync();
         Console.WriteLine("Google Transcribe 1 & Live 1 contracts passed.");
+    }
+
+    private static void VerifySmartModeConstraints()
+    {
+        var smartDefault = new GoogleTranscriptionSettings { Mode = GoogleTranscriptionMode.Smart };
+        Check(!smartDefault.WordTimestamps, "SMART mode defaults WordTimestamps to false to avoid Google HTTP 400");
+        Check(!smartDefault.Diarization, "SMART mode defaults Diarization to false");
+
+        var verbatimDefault = new GoogleTranscriptionSettings { Mode = GoogleTranscriptionMode.Verbatim };
+        Check(verbatimDefault.WordTimestamps, "VERBATIM mode defaults WordTimestamps to true");
+
+        using var client = new GoogleTranscriptionClient("fake-key");
+        var dummyWav = EncodeMonoWav(new short[1600], 16000);
+
+        bool rejectedSmartDiarization = false;
+        try { client.TranscribeAsync(dummyWav, "audio/wav", new GoogleTranscriptionSettings { Mode = GoogleTranscriptionMode.Smart, Diarization = true }).GetAwaiter().GetResult(); }
+        catch (ArgumentException) { rejectedSmartDiarization = true; }
+        Check(rejectedSmartDiarization, "SMART + Diarization fails fast with ArgumentException");
+
+        bool rejectedSmartWords = false;
+        try { client.TranscribeAsync(dummyWav, "audio/wav", new GoogleTranscriptionSettings { Mode = GoogleTranscriptionMode.Smart, WordTimestamps = true }).GetAwaiter().GetResult(); }
+        catch (ArgumentException) { rejectedSmartWords = true; }
+        Check(rejectedSmartWords, "SMART + WordTimestamps fails fast with ArgumentException");
+
+        bool rejectedLongChunk = false;
+        try { client.TranscribeAsync(dummyWav, "audio/wav", new GoogleTranscriptionSettings { Diarization = true, DiarizationChunkDuration = TimeSpan.FromMinutes(16) }).GetAwaiter().GetResult(); }
+        catch (ArgumentOutOfRangeException) { rejectedLongChunk = true; }
+        Check(rejectedLongChunk, "DiarizationChunkDuration > 15 min fails fast with ArgumentOutOfRangeException");
+    }
+
+    private static async Task VerifyMultiChunkDiarizationAndSessionSpeakerAnnotationsAsync()
+    {
+        const int sr = 16000;
+        // Build 12.4 seconds of synthetic audio with two acoustically distinct voices:
+        // Chunk 1 (0-6s): Low voice (0-3s), High voice (3-6s)
+        // Chunk 2 (6-12s): REVERSED order -> High voice (6-9s), Low voice (9-12s)
+        // Chunk 3 (12-12.4s): Short 0.4s utterance (too short to enroll -> SessionSpeakerId stays null)
+        var samples = new short[(int)(12.4 * sr)];
+        FillSyntheticVoice(samples, 0, 3 * sr, sr, fundamentalHz: 115.0);
+        FillSyntheticVoice(samples, 3 * sr, 3 * sr, sr, fundamentalHz: 245.0);
+        FillSyntheticVoice(samples, 6 * sr, 3 * sr, sr, fundamentalHz: 245.0);
+        FillSyntheticVoice(samples, 9 * sr, 3 * sr, sr, fundamentalHz: 115.0);
+        FillSyntheticVoice(samples, 12 * sr, (int)(0.4 * sr), sr, fundamentalHz: 115.0);
+
+        var wav = EncodeMonoWav(samples, sr);
+        int requestCount = 0;
+
+        using var handler = new StubHttpHandler((_, _) =>
+        {
+            requestCount++;
+            string body = requestCount switch
+            {
+                1 => BuildDiarizedJson("c1", ("spk:0", 0.0, 3.0, "Low speaker first."), ("spk:1", 3.0, 6.0, "High speaker second.")),
+                2 => BuildDiarizedJson("c2", ("spk:0", 0.0, 3.0, "High speaker first in chunk two."), ("spk:1", 3.0, 6.0, "Low speaker second in chunk two.")),
+                _ => BuildDiarizedJson("c3", ("spk:0", 0.0, 0.4, "Short tail."))
+            };
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") });
+        });
+
+        using var http = new HttpClient(handler);
+        using var client = new GoogleTranscriptionClient("fake-key", http);
+
+        var result = await client.TranscribeAsync(wav, "audio/wav", new GoogleTranscriptionSettings
+        {
+            Diarization = true,
+            WordTimestamps = true,
+            DiarizationChunkDuration = TimeSpan.FromSeconds(6)
+        });
+
+        Check(requestCount == 3, $"Expected 3 chunked requests, got {requestCount}");
+        Check(result.Transcript.Segments.Count == 5, $"Expected 5 stitched segments, got {result.Transcript.Segments.Count}");
+
+        var s = result.Transcript.Segments;
+        // Native provider labels MUST remain untouched!
+        Check(s[0].Speaker == "spk:0" && s[1].Speaker == "spk:1" && s[2].Speaker == "spk:0" && s[3].Speaker == "spk:1" && s[4].Speaker == "spk:0",
+            "Native provider speaker labels must never be renamed or overwritten");
+        Check(s.All(seg => seg.SpeakerScope == TranscriptSpeakerScope.Request && seg.LocalSpeaker == seg.Speaker),
+            "Native SpeakerScope remains Request");
+
+        // Monotonic offset-adjusted timestamps across chunks!
+        Check(s[0].Start == TimeSpan.Zero && s[2].Start == TimeSpan.FromSeconds(6) && s[3].Start == TimeSpan.FromSeconds(9) && s[4].Start == TimeSpan.FromSeconds(12),
+            "Chunk timestamps must be shifted monotonically into session timeline");
+
+        // Independent cross-chunk SessionSpeakerId survives reversed speaking order!
+        Check(s[0].SessionSpeakerId != null && s[1].SessionSpeakerId != null && s[0].SessionSpeakerId != s[1].SessionSpeakerId,
+            "Two distinct voices receive distinct SessionSpeakerIds");
+        Check(s[0].SessionSpeakerId == s[3].SessionSpeakerId && s[1].SessionSpeakerId == s[2].SessionSpeakerId,
+            $"SessionSpeakerId must survive reversed speaking order across chunks: [{s[0].SessionSpeakerId},{s[1].SessionSpeakerId}] vs [{s[2].SessionSpeakerId},{s[3].SessionSpeakerId}]");
+        Check(s[4].SessionSpeakerId == null && s[4].SessionSpeakerScopeId == null,
+            "Unresolved short clip must keep SessionSpeakerId null while preserving native spk:0");
+
+        // Usage summed across all 3 chunks!
+        Check(result.Usage != null && result.Usage.InputAudioTokens == 300 && result.Usage.OutputTokens == 30,
+            "Usage tokens must be summed across all stitched chunks");
+    }
+
+    private static async Task VerifyHttpLiveTranscriberRolloverAsync()
+    {
+        const int sr = 16000;
+        var hardware = new HttpTranscriptionTests.Hardware();
+        int requests = 0;
+
+        using var handler = new StubHttpHandler((_, _) =>
+        {
+            requests++;
+            string body = requests == 1
+                ? BuildDiarizedJson("live1", ("spk:0", 0.0, 2.0, "First voice."), ("spk:1", 2.0, 4.0, "Second voice."))
+                : BuildDiarizedJson("live2", ("spk:0", 0.0, 2.0, "Second voice again."), ("spk:1", 2.0, 4.0, "First voice again."));
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") });
+        });
+
+        using var http = new HttpClient(handler);
+        var options = new GoogleHttpLiveTranscriptionOptions
+        {
+            MaxSectionDuration = TimeSpan.FromSeconds(4),
+            SnapshotInterval = TimeSpan.Zero // deterministic rollover-only for test
+        };
+
+        await using var transcriber = new GoogleHttpLiveTranscriber(hardware, options, "fake-key", null, http);
+        using var committed = new SemaphoreSlim(0);
+        transcriber.OnStructuredTranscriptionReceived = t =>
+        {
+            if (t.IsSnapshotComplete && !t.IsSessionFinal) committed.Release();
+        };
+
+        var run = transcriber.TranscribeLive(_ => { });
+
+        var chunk1 = new short[4 * sr];
+        FillSyntheticVoice(chunk1, 0, 2 * sr, sr, 115.0);
+        FillSyntheticVoice(chunk1, 2 * sr, 2 * sr, sr, 245.0);
+        hardware.Emit(ToBytes(chunk1));
+        await committed.WaitAsync(TimeSpan.FromSeconds(5));
+
+        var chunk2 = new short[4 * sr];
+        FillSyntheticVoice(chunk2, 0, 2 * sr, sr, 245.0);
+        FillSyntheticVoice(chunk2, 2 * sr, 2 * sr, sr, 115.0);
+        hardware.Emit(ToBytes(chunk2));
+        await committed.WaitAsync(TimeSpan.FromSeconds(5));
+
+        await transcriber.StopAsync();
+        await run;
+
+        var final = transcriber.LatestStructuredTranscript!;
+        Check(final.IsSessionFinal && final.Segments.Count == 4, $"Expected 4 rolled-over segments, got {final.Segments.Count}");
+        Check(final.Segments[0].SessionSpeakerId == final.Segments[3].SessionSpeakerId &&
+              final.Segments[1].SessionSpeakerId == final.Segments[2].SessionSpeakerId &&
+              final.Segments[0].SessionSpeakerId != final.Segments[1].SessionSpeakerId,
+            "GoogleHttpLiveTranscriber preserves cross-rollover SessionSpeakerId across reversed order");
+        Check(final.Segments[2].Start == TimeSpan.FromSeconds(4), "Rollover shifts second section timestamps by 4s");
+    }
+
+    private static void FillSyntheticVoice(short[] buffer, int startSample, int count, int sampleRate, double fundamentalHz)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            double t = (double)i / sampleRate;
+            // Rich harmonic waveform simulating distinct vocal tract formant emphasis.
+            double v = 0.50 * Math.Sin(2 * Math.PI * fundamentalHz * t)
+                     + 0.30 * Math.Sin(2 * Math.PI * fundamentalHz * 2.0 * t)
+                     + 0.15 * Math.Sin(2 * Math.PI * fundamentalHz * 3.0 * t)
+                     + 0.05 * Math.Sin(2 * Math.PI * fundamentalHz * 5.0 * t);
+            buffer[startSample + i] = (short)(v * 12000.0);
+        }
+    }
+
+    private static byte[] EncodeMonoWav(short[] samples, int sampleRate)
+    {
+        var pcmBytes = new byte[samples.Length * 2];
+        Buffer.BlockCopy(samples, 0, pcmBytes, 0, pcmBytes.Length);
+        var wav = new byte[44 + pcmBytes.Length];
+        using var ms = new MemoryStream(wav);
+        using var w = new BinaryWriter(ms, Encoding.ASCII, leaveOpen: true);
+        w.Write("RIFF"u8); w.Write(36 + pcmBytes.Length); w.Write("WAVE"u8);
+        w.Write("fmt "u8); w.Write(16); w.Write((short)1); w.Write((short)1);
+        w.Write(sampleRate); w.Write(sampleRate * 2); w.Write((short)2); w.Write((short)16);
+        w.Write("data"u8); w.Write(pcmBytes.Length); w.Write(pcmBytes);
+        return wav;
+    }
+
+    private static string BuildDiarizedJson(string responseId, params (string Speaker, double Start, double End, string Text)[] parts)
+    {
+        var partsJson = string.Join(",", parts.Select(p =>
+        {
+            var start = p.Start.ToString("F3", System.Globalization.CultureInfo.InvariantCulture);
+            var end = p.End.ToString("F3", System.Globalization.CultureInfo.InvariantCulture);
+            return $"{{\"text\":\"{p.Text}\",\"audioTranscription\":{{\"text\":\"{p.Text}\",\"speakerLabel\":\"{p.Speaker}\",\"languageCode\":\"en\",\"words\":[{{\"word\":\"{p.Text}\",\"startOffset\":\"{start}s\",\"endOffset\":\"{end}s\"}}]}}}}";
+        }));
+        return $"{{\"candidates\":[{{\"content\":{{\"parts\":[{partsJson}],\"role\":\"model\"}},\"finishReason\":\"STOP\",\"index\":0}}],\"usageMetadata\":{{\"promptTokenCount\":100,\"candidatesTokenCount\":10,\"totalTokenCount\":110,\"promptTokensDetails\":[{{\"modality\":\"AUDIO\",\"tokenCount\":100}}],\"serviceTier\":\"standard\"}},\"modelVersion\":\"gemini-transcribe-1\",\"responseId\":\"{responseId}\"}}";
+    }
+
+    private static byte[] ToBytes(short[] samples)
+    {
+        var bytes = new byte[samples.Length * 2];
+        Buffer.BlockCopy(samples, 0, bytes, 0, bytes.Length);
+        return bytes;
     }
 
     private static void VerifyModelIdsAndPricing()
@@ -412,6 +610,40 @@ internal static class GoogleTranscribeTests
 
         Check(!string.IsNullOrWhiteSpace(liveTranscript.Text), "Live Gemini Transcribe Live 1 returned empty text");
         Console.WriteLine($"LIVE gemini-transcribe-live-1: lang={liveTranscript.Language}; interims={interimCount}; text=\"{liveTranscript.Text}\"");
+    }
+
+    public static async Task RunLiveMultiChunkDiarizationAsync()
+    {
+        var apiKey = Environment.GetEnvironmentVariable("GOOGLE_API_KEY")
+            ?? Environment.GetEnvironmentVariable("GEMINI_API_KEY")
+            ?? throw new InvalidOperationException("GOOGLE_API_KEY or GEMINI_API_KEY is required.");
+
+        var wavPath = Environment.GetEnvironmentVariable("GOOGLE_DIARIZATION_WAV")
+            ?? throw new InvalidOperationException("GOOGLE_DIARIZATION_WAV (2-speaker reversed-order 16kHz mono WAV) is required.");
+        var chunkSeconds = double.TryParse(
+            Environment.GetEnvironmentVariable("GOOGLE_DIARIZATION_CHUNK_SECONDS"),
+            System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture,
+            out var s) ? s : 8.0;
+
+        var wavBytes = await File.ReadAllBytesAsync(wavPath);
+        using var client = new GoogleTranscriptionClient(apiKey);
+        var result = await client.TranscribeAsync(wavBytes, "audio/wav", new GoogleTranscriptionSettings
+        {
+            Model = GoogleBatchTranscriptionModel.GeminiTranscribe1,
+            Diarization = true,
+            WordTimestamps = true,
+            DiarizationChunkDuration = TimeSpan.FromSeconds(chunkSeconds)
+        });
+
+        Check(result.Transcript.Segments.Count >= 2, $"Expected multiple diarized segments, got {result.Transcript.Segments.Count}");
+        var distinctSessionSpeakers = result.Transcript.Segments.Select(seg => seg.SessionSpeakerId).Where(id => id != null).Distinct().ToList();
+        Console.WriteLine($"LIVE multi-chunk diarization: segments={result.Transcript.Segments.Count}; sessionSpeakers={string.Join(",", distinctSessionSpeakers)}");
+        foreach (var seg in result.Transcript.Segments)
+        {
+            Console.WriteLine($"  [{seg.Start?.TotalSeconds:F1}s-{seg.End?.TotalSeconds:F1}s] native={seg.Speaker} session={seg.SessionSpeakerId ?? "(unresolved)"}: {seg.Text}");
+        }
+        Check(distinctSessionSpeakers.Count == 2, $"Expected 2 distinct cross-chunk session speakers for two synthetic voices, got {distinctSessionSpeakers.Count}");
     }
 
     private sealed class StubHttpHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> handler) : HttpMessageHandler

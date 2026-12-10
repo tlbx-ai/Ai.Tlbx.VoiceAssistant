@@ -41,6 +41,7 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google
         private TaskCompletionSource<bool>? _setupCompletionSource;
 
         private bool _setupComplete = false;
+        private int _reconnecting = 0;
         private bool _responseInterrupted = false;
         private readonly StringBuilder _currentTranscript = new();
         private readonly StringBuilder _currentModelText = new();
@@ -982,6 +983,14 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google
                         : $"Google Live connection will close in {timeLeft}";
                     _logAction(LogLevel.Warn, status);
                     OnStatusChanged?.Invoke(status);
+
+                    if (_settings is { EnableSessionResumption: true } &&
+                        !string.IsNullOrWhiteSpace(_settings.SessionResumptionHandle) &&
+                        !_isDisposed &&
+                        Interlocked.CompareExchange(ref _reconnecting, 1, 0) == 0)
+                    {
+                        _ = ReconnectForSessionResumptionAsync();
+                    }
                     return;
                 }
 
@@ -1220,6 +1229,35 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google
 
                 FlushUserTranscript();
                 FlushAssistantMessage();
+            }
+        }
+
+        private async Task ReconnectForSessionResumptionAsync()
+        {
+            try
+            {
+                var settings = _settings;
+                if (settings == null || _isDisposed)
+                {
+                    return;
+                }
+
+                _logAction(LogLevel.Info, "Reconnecting Google Live session transparently using saved resumption handle...");
+                OnStatusChanged?.Invoke("Resuming Google Live session...");
+                await DisconnectAsync().ConfigureAwait(false);
+                if (!_isDisposed)
+                {
+                    await ConnectAsync(settings).ConfigureAwait(false);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logAction(LogLevel.Error, $"Automatic Google Live session resumption failed: {ex.Message}");
+                OnError?.Invoke($"Session resumption failed: {ex.Message}");
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _reconnecting, 0);
             }
         }
 

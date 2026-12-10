@@ -47,6 +47,7 @@ await DemoHandoffTests.RunAsync();
 await OpenAiLiveTests.RunHybridAsync();
 if (args.Contains("--provider-update-live", StringComparer.Ordinal)) { await ProviderUpdateTests.RunLiveAsync(); return; }
 if (args.Contains("--google-transcribe-live", StringComparer.Ordinal)) { await GoogleTranscribeTests.RunLiveAsync(); return; }
+if (args.Contains("--google-diarization-live", StringComparer.Ordinal)) { await GoogleTranscribeTests.RunLiveMultiChunkDiarizationAsync(); return; }
 await OpenAiVoiceExpansionTests.RunAsync();
 if (args.Contains("--voice-expansion-only", StringComparer.Ordinal)) return;
 

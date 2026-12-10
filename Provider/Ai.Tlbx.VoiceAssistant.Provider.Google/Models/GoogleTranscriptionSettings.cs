@@ -112,11 +112,38 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google.Models
         /// <summary>Optional domain vocabulary terms (up to 1,000) for speech biasing.</summary>
         public List<string>? CustomVocabulary { get; set; }
 
-        /// <summary>Requests force-aligned word-level timestamps (<c>startOffset</c>/<c>endOffset</c>). Defaults to true.</summary>
-        public bool WordTimestamps { get; set; } = true;
+        private bool? _wordTimestamps;
 
-        /// <summary>Requests speaker diarization (up to 8 speakers on clips under 15 minutes). Defaults to false.</summary>
+        /// <summary>
+        /// Requests force-aligned word-level timestamps (<c>startOffset</c>/<c>endOffset</c>).
+        /// Defaults to true in <see cref="GoogleTranscriptionMode.Verbatim"/> mode and false in <see cref="GoogleTranscriptionMode.Smart"/> mode
+        /// (Google's SMART mode is incompatible with word timestamps).
+        /// </summary>
+        public bool WordTimestamps
+        {
+            get => _wordTimestamps ?? (Mode != GoogleTranscriptionMode.Smart);
+            set => _wordTimestamps = value;
+        }
+
+        /// <summary>
+        /// Requests speaker diarization (up to 8 speakers; requires <see cref="GoogleTranscriptionMode.Verbatim"/> mode).
+        /// Recordings longer than <see cref="DiarizationChunkDuration"/> (default 14 minutes) are transparently split and stitched across Google's 15-minute diarization limit.
+        /// Defaults to false.
+        /// </summary>
         public bool Diarization { get; set; }
+
+        /// <summary>
+        /// Maximum audio window sent per request when <see cref="Diarization"/> is enabled (must be &lt;= 15 minutes).
+        /// Defaults to 14 minutes so 2–3+ hour recordings transparently roll over below Google's 15-minute diarization limit.
+        /// </summary>
+        public TimeSpan DiarizationChunkDuration { get; set; } = TimeSpan.FromMinutes(14);
+
+        /// <summary>
+        /// When true (default), computes independent cross-chunk <see cref="TranscriptSegment.SessionSpeakerId"/>
+        /// annotations when long diarized recordings are split into multiple chunks.
+        /// Native provider speaker labels (<c>spk:0</c>, <c>spk:1</c>, …) are never overwritten.
+        /// </summary>
+        public bool EnableSessionSpeakerAnnotations { get; set; } = true;
 
         /// <summary>
         /// Maximum file size in bytes sent inline via base64 before <see cref="GoogleTranscriptionClient.TranscribeFileAsync"/>

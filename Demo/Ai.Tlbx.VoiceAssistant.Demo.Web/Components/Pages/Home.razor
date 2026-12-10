@@ -534,8 +534,8 @@
                                 <div class="p-3 space-y-3">
                                     <!-- Transcription Buttons -->
                                     <div class="flex gap-2">
-                                        <!-- Continuous transcription (realtime WebSocket) -->
-                                        <button class="flex-1 py-3 px-4 rounded-md text-white text-sm font-medium transition-colors flex items-center justify-center @((voiceAssistant?.IsRecording ?? false) ? "bg-red-600 hover:bg-red-700" : "bg-blue-600 hover:bg-blue-700")"
+                                        <!-- Continuous transcription (realtime WebSocket or long-running Google HTTP diarized stream) -->
+                                        <button class="flex-1 py-3 px-4 rounded-md text-white text-sm font-medium transition-colors flex items-center justify-center @(IsStreamingTranscriptionActive ? "bg-red-600 hover:bg-red-700" : "bg-blue-600 hover:bg-blue-700")"
                                                 @onclick="ToggleTranscription"
                                                 disabled="@((voiceAssistant?.IsConnecting ?? false) || _isPttRecording || _isPttProcessing || !SelectedTranscriptionModelSupportsRealtime)">
                                             @if (voiceAssistant?.IsConnecting ?? false)
@@ -546,7 +546,7 @@
                                                 </svg>
                                                 <span>Connecting...</span>
                                             }
-                                            else if (voiceAssistant?.IsRecording ?? false)
+                                            else if (IsStreamingTranscriptionActive)
                                             {
                                                 <div class="relative h-3 w-3 mr-2">
                                                     <span class="animate-ping absolute h-3 w-3 rounded-full bg-red-300 opacity-75"></span>
@@ -644,25 +644,32 @@
 
                                             @if (IsGoogleBatchTranscribeModel)
                                             {
-                                                <label class="flex items-center gap-2 text-xs text-gray-700">
+                                                var isSmartMode = _googleTranscriptionMode == GoogleTranscriptionMode.Smart;
+                                                <label class="flex items-center gap-2 text-xs @(isSmartMode ? "text-gray-400" : "text-gray-700")">
                                                     <input type="checkbox"
                                                            class="h-3.5 w-3.5 rounded border-gray-300 text-blue-600"
-                                                           @bind="_googleBatchDiarization"
-                                                           disabled="@(_isPttRecording || _isPttProcessing)" />
-                                                    <span>Speaker diarization (up to 8 speakers)</span>
+                                                           checked="@(!isSmartMode && _googleBatchDiarization)"
+                                                           @onchange="e => _googleBatchDiarization = e.Value is bool b && b"
+                                                           disabled="@(isSmartMode || IsStreamingTranscriptionActive || _isPttRecording || _isPttProcessing)" />
+                                                    <span>Speaker diarization (auto-rollover &lt;15 min for 2–3h sessions)</span>
                                                 </label>
-                                                <label class="flex items-center gap-2 text-xs text-gray-700">
+                                                <label class="flex items-center gap-2 text-xs @(isSmartMode ? "text-gray-400" : "text-gray-700")">
                                                     <input type="checkbox"
                                                            class="h-3.5 w-3.5 rounded border-gray-300 text-blue-600"
-                                                           @bind="_googleBatchWordTimestamps"
-                                                           disabled="@(_isPttRecording || _isPttProcessing)" />
+                                                           checked="@(!isSmartMode && _googleBatchWordTimestamps)"
+                                                           @onchange="e => _googleBatchWordTimestamps = e.Value is bool b && b"
+                                                           disabled="@(isSmartMode || IsStreamingTranscriptionActive || _isPttRecording || _isPttProcessing)" />
                                                     <span>Word-level timestamps</span>
                                                 </label>
+                                                @if (isSmartMode)
+                                                {
+                                                    <p class="text-[11px] text-amber-700">Google SMART mode is incompatible with diarization and word timestamps. Switch to Verbatim to enable them.</p>
+                                                }
                                                 <div class="pt-1 border-t border-gray-200">
                                                     <label class="block text-xs font-medium text-gray-600 mb-1">Or upload audio file (WAV/MP3/M4A/OGG/FLAC)</label>
                                                     <InputFile OnChange="OnGoogleBatchAudioFileSelected"
                                                                accept="audio/*"
-                                                               disabled="@(_isPttRecording || _isPttProcessing)"
+                                                               disabled="@(IsStreamingTranscriptionActive || _isPttRecording || _isPttProcessing)"
                                                                class="block w-full text-xs text-gray-600 file:mr-2 file:py-1 file:px-2 file:rounded file:border-0 file:text-xs file:font-medium file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100" />
                                                 </div>
                                             }
@@ -1041,6 +1048,9 @@
     private CancellationTokenSource? _pttLiveTranscriptionCts;
     private Task? _pttLiveTranscriptionTask;
     private OpenAiHttpLiveTranscriber? _pttLiveTranscriber;
+    private GoogleHttpLiveTranscriber? _googleLiveDiarizationTranscriber;
+    private Task? _googleLiveDiarizationTask;
+    private bool _isGoogleLiveDiarizationRunning;
     private MemoryStream? _googlePttPcmBuffer;
     private readonly object _googlePttSync = new();
     private GoogleTranscriptionMode _googleTranscriptionMode = GoogleTranscriptionMode.Verbatim;
@@ -1050,6 +1060,8 @@
     private bool _providerSupportsStructuredTranscription;
     private readonly List<SpeakerTranscriptEntry> _transcriptionSpeakerEntries = new();
     private sealed record SpeakerTranscriptEntry(string? Speaker, string? TimeRange, string Text);
+
+    private bool IsStreamingTranscriptionActive => (voiceAssistant?.IsRecording ?? false) || _isGoogleLiveDiarizationRunning;
 
     private static readonly List<string> _transcriptionProviders = new() { "OpenAI", "xAI", "Google", "Mistral" };
     private static string ResolveDefaultTranscriptionProvider() =>
@@ -1072,7 +1084,7 @@
     private OpenAiTranscriptionModel SelectedTranscriptionModel => GetSelectedTranscriptionModelOrDefault();
     private bool IsGoogleBatchTranscribeModel => _transcriptionProviderString == "Google" && _transcriptionModelString == "gemini-transcribe-1";
     private bool SelectedTranscriptionModelSupportsRealtime =>
-        !IsGoogleBatchTranscribeModel && (_transcriptionProviderString != "OpenAI" || SelectedTranscriptionModel.SupportsRealtimeTranscription());
+        _transcriptionProviderString != "OpenAI" || SelectedTranscriptionModel.SupportsRealtimeTranscription();
     private bool SelectedTranscriptionModelSupportsHttpStreaming =>
         (_transcriptionProviderString == "OpenAI" && SelectedTranscriptionModel.SupportsHttpStreamingTranscription()) || IsGoogleBatchTranscribeModel;
     private bool SelectedTranscriptionModelSupportsLogProbabilities => _transcriptionProviderString == "OpenAI" && SelectedTranscriptionModel.SupportsTranscriptionLogProbabilities();
@@ -1712,8 +1724,8 @@
         {
             return _transcriptionModelString switch
             {
-                "gemini-transcribe-1" => "Gemini Transcribe 1 (batch generateContent): up to 8h audio, speaker diarization (up to 8 speakers), word timestamps, VERBATIM/SMART. Use Hold or upload a file.",
-                "gemini-transcribe-live-1" => "Gemini Transcribe Live 1 (streaming WebSocket): low-latency live hypotheses & language detection (88 languages). Note: Google BidiGenerateContent does not support diarization; use gemini-transcribe-1 for speaker labels.",
+                "gemini-transcribe-1" => "Gemini Transcribe 1: Stream (auto-rollover <15 min for 2–3h live diarization), Hold, or Upload file. Speaker diarization & word timestamps require Verbatim mode.",
+                "gemini-transcribe-live-1" => "Gemini Transcribe Live 1 (streaming WebSocket): low-latency live hypotheses, language detection, and automatic goAway session resumption. Use gemini-transcribe-1 for speaker diarization.",
                 _ => "Gemini 3.5 Transcribe Live (previous streaming STT model; prefer gemini-transcribe-live-1). Use Stream."
             };
         }
@@ -1903,9 +1915,11 @@
             foreach (var segment in transcript.Segments)
             {
                 if (string.IsNullOrWhiteSpace(segment.Text)) continue;
-                var speaker = !string.IsNullOrWhiteSpace(segment.Speaker)
-                    ? segment.Speaker
-                    : segment.ChannelIndex.HasValue ? $"channel-{segment.ChannelIndex.Value}" : null;
+                var speaker = !string.IsNullOrWhiteSpace(segment.SessionSpeakerId) && !string.IsNullOrWhiteSpace(segment.Speaker)
+                    ? $"{segment.SessionSpeakerId} ({segment.Speaker})"
+                    : !string.IsNullOrWhiteSpace(segment.Speaker)
+                        ? segment.Speaker
+                        : segment.ChannelIndex.HasValue ? $"channel-{segment.ChannelIndex.Value}" : null;
                 var range = FormatTimeRange(segment.Start, segment.End);
                 _transcriptionSpeakerEntries.Add(new SpeakerTranscriptEntry(speaker, range, segment.Text));
             }
@@ -2371,7 +2385,7 @@
     private async Task ToggleTranscription()
     {
         if (_isPttRecording || _isPttProcessing) return;
-        if (voiceAssistant?.IsRecording ?? false)
+        if (IsStreamingTranscriptionActive)
             await StopTranscription();
         else
             await StartTranscription();
@@ -2397,6 +2411,50 @@
     {
         try
         {
+            if (IsGoogleBatchTranscribeModel)
+            {
+                var isSmart = _googleTranscriptionMode == GoogleTranscriptionMode.Smart;
+                var options = new GoogleHttpLiveTranscriptionOptions
+                {
+                    Settings = new GoogleTranscriptionSettings
+                    {
+                        Model = GoogleBatchTranscriptionModel.GeminiTranscribe1,
+                        Mode = _googleTranscriptionMode,
+                        Diarization = !isSmart && _googleBatchDiarization,
+                        WordTimestamps = !isSmart && _googleBatchWordTimestamps
+                    },
+                    MaxSectionDuration = TimeSpan.FromMinutes(14),
+                    SnapshotInterval = TimeSpan.FromSeconds(8)
+                };
+
+                _googleLiveDiarizationTranscriber = new GoogleHttpLiveTranscriber(
+                    HardwareAccess,
+                    options,
+                    logAction: Log);
+                _googleLiveDiarizationTranscriber.OnStructuredTranscriptionProgress = OnStructuredTranscriptionProgress;
+                _googleLiveDiarizationTranscriber.OnStructuredTranscriptionReceived = t =>
+                {
+                    InvokeAsync(() =>
+                    {
+                        if (!string.IsNullOrWhiteSpace(t.Language))
+                            _lastDetectedTranscriptionLanguage = t.Language;
+                        _transcriptionSpeakerEntries.Clear();
+                        AppendSpeakerEntries(t);
+                        _transcriptionCommittedText = t.Segments.Any(s => !string.IsNullOrWhiteSpace(s.Speaker))
+                            ? t.ToSpeakerLabeledText()
+                            : t.Text;
+                        _pttLiveHypothesisText = string.Empty;
+                        StateHasChanged();
+                    });
+                };
+
+                _isGoogleLiveDiarizationRunning = true;
+                _pttLiveHypothesisText = "Streaming to Gemini Transcribe 1 (auto-rollover <15 min)...";
+                _googleLiveDiarizationTask = _googleLiveDiarizationTranscriber.TranscribeLive(_ => { });
+                await InvokeAsync(StateHasChanged);
+                return;
+            }
+
             if (voiceAssistant == null) return;
             if (!SelectedTranscriptionModelSupportsRealtime)
             {
@@ -2450,6 +2508,28 @@
     {
         try
         {
+            if (_googleLiveDiarizationTranscriber != null)
+            {
+                var transcriber = _googleLiveDiarizationTranscriber;
+                var task = _googleLiveDiarizationTask;
+                _googleLiveDiarizationTranscriber = null;
+                _googleLiveDiarizationTask = null;
+                _isGoogleLiveDiarizationRunning = false;
+                await InvokeAsync(StateHasChanged);
+
+                try
+                {
+                    await transcriber.StopAsync();
+                    if (task != null) await task;
+                }
+                finally
+                {
+                    await transcriber.DisposeAsync();
+                }
+                await InvokeAsync(StateHasChanged);
+                return;
+            }
+
             if (voiceAssistant == null) return;
             await voiceAssistant.StopAsync();
             await InvokeAsync(StateHasChanged);
@@ -2701,6 +2781,7 @@
 
     private async Task TranscribeWithGoogleBatchAsync(byte[] audioBytes, string mimeType)
     {
+        var isSmart = _googleTranscriptionMode == GoogleTranscriptionMode.Smart;
         using var client = new GoogleTranscriptionClient(logAction: Log);
         var result = await client.TranscribeAsync(
             audioBytes,
@@ -2709,8 +2790,8 @@
             {
                 Model = GoogleBatchTranscriptionModel.GeminiTranscribe1,
                 Mode = _googleTranscriptionMode,
-                Diarization = _googleBatchDiarization,
-                WordTimestamps = _googleBatchWordTimestamps
+                Diarization = !isSmart && _googleBatchDiarization,
+                WordTimestamps = !isSmart && _googleBatchWordTimestamps
             });
 
         _lastDetectedTranscriptionLanguage = result.Language;

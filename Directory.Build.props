@@ -1,8 +1,8 @@
 <Project>
   <!-- Centralized version management for all projects -->
   <PropertyGroup>
-    <Version>11.17.0</Version>
-    <PackageReleaseNotes>Add Google Gemini Transcribe 1 (models/gemini-transcribe-1) and Gemini Transcribe Live 1 (models/gemini-transcribe-live-1) support: add GoogleModel.GeminiTranscribeLive1 with 8 kHz telephony and 16 kHz PCM input (AudioSampleRate.Rate8000), VERBATIM/SMART transcription modes, custom vocabulary up to 1,000 terms, interimInputTranscription streaming callbacks, IStructuredTranscriptionProvider/IStructuredTranscriptionProgressProvider implementation, and voiceActivity offset tracking; add AOT-safe GoogleTranscriptionClient for batch/prerecorded audio (inline, Gemini Files API resumable upload up to 8 hours, and Vertex AI GCS URIs) with word-level timestamps, speaker diarization, language detection, and UsageReport/VoiceCostCalculator pricing; fix SpeechSensitivity.MEDIUM serialization to Google's valid UNSPECIFIED enum value.</PackageReleaseNotes>
+    <Version>11.18.0</Version>
+    <PackageReleaseNotes>Add transparent multi-hour (2-3+ hour) diarized Google transcription across Google's 15-minute diarization limit: add GoogleHttpLiveTranscriber and GoogleHttpLiveTranscriptionOptions with automatic sub-15-minute section rollovers, monotonic session timestamps, native speaker label preservation, and independent acoustic cross-rollover SessionSpeakerId annotations; add automatic PCM WAV chunking and streaming TranscribePcmStreamAsync to GoogleTranscriptionClient; add automatic goAway session resumption reconnect to GoogleVoiceProvider; enforce Google SMART mode incompatibility with diarization and word timestamps (defaulting WordTimestamps to false in Smart mode) and wire continuous diarized streaming into the Web Demo.</PackageReleaseNotes>
     <AssemblyVersion>$(Version)</AssemblyVersion>
     <FileVersion>$(Version)</FileVersion>
     

@@ -8,6 +8,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Ai.Tlbx.VoiceAssistant.Models;
+using Ai.Tlbx.VoiceAssistant.Provider.Google.Internal;
 using Ai.Tlbx.VoiceAssistant.Provider.Google.Models;
 using Ai.Tlbx.VoiceAssistant.Provider.Google.Protocol;
 
@@ -50,7 +51,11 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google
 
         /// <summary>
         /// Transcribes in-memory audio bytes sent inline via <c>inlineData</c>.
-        /// For files larger than ~15 MB (up to 8 hours), use <see cref="TranscribeFileAsync"/> or <see cref="UploadFileAsync"/> + <see cref="TranscribeFileUriAsync"/>.
+        /// When <see cref="GoogleTranscriptionSettings.Diarization"/> is enabled and a PCM WAV exceeds
+        /// <see cref="GoogleTranscriptionSettings.DiarizationChunkDuration"/> (default 14 minutes),
+        /// the audio is transparently split into bounded chunks below Google's 15-minute diarization limit
+        /// and stitched back into a single <see cref="GoogleTranscriptionResult"/> with session-continuous timestamps
+        /// and optional cross-chunk <see cref="TranscriptSegment.SessionSpeakerId"/> annotations.
         /// </summary>
         public Task<GoogleTranscriptionResult> TranscribeAsync(
             ReadOnlyMemory<byte> audioData,
@@ -64,6 +69,23 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google
                 throw new ArgumentException("MIME type must be provided (e.g. \"audio/wav\", \"audio/mpeg\").", nameof(mimeType));
 
             var effectiveSettings = settings ?? new GoogleTranscriptionSettings();
+            ValidateSettings(effectiveSettings);
+
+            if (effectiveSettings.Diarization &&
+                GoogleWavUtilities.TryParsePcmWav(audioData.Span, out var wavInfo) &&
+                wavInfo.Duration > effectiveSettings.DiarizationChunkDuration)
+            {
+                var pcmSlice = audioData.Slice(wavInfo.DataOffset, wavInfo.DataLength);
+                return TranscribePcmStreamCoreAsync(
+                    new MemoryStream(pcmSlice.ToArray(), writable: false),
+                    wavInfo.SampleRate,
+                    wavInfo.Channels,
+                    effectiveSettings,
+                    onChunkCompleted: null,
+                    disposeStream: true,
+                    cancellationToken);
+            }
+
             var part = new GenerateContentPart
             {
                 InlineData = new InlineData
@@ -74,6 +96,38 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google
             };
 
             return SendGenerateContentAsync(part, effectiveSettings, cancellationToken);
+        }
+
+        /// <summary>
+        /// Streams arbitrarily long raw 16-bit PCM audio (for example 2–3+ hour recordings) in bounded windows
+        /// below Google's 15-minute diarization limit, stitching all chunks into a single <see cref="GoogleTranscriptionResult"/>
+        /// while preserving native provider speaker labels and attaching optional cross-chunk <see cref="TranscriptSegment.SessionSpeakerId"/> annotations.
+        /// </summary>
+        public Task<GoogleTranscriptionResult> TranscribePcmStreamAsync(
+            Stream pcm16Stream,
+            int sampleRate,
+            int channels = 1,
+            GoogleTranscriptionSettings? settings = null,
+            Action<StructuredTranscript>? onChunkCompleted = null,
+            CancellationToken cancellationToken = default)
+        {
+            ArgumentNullException.ThrowIfNull(pcm16Stream);
+            if (sampleRate <= 0)
+                throw new ArgumentOutOfRangeException(nameof(sampleRate), "Sample rate must be positive.");
+            if (channels is < 1 or > 2)
+                throw new ArgumentOutOfRangeException(nameof(channels), "Only mono (1) or stereo (2) PCM16 streams are supported.");
+
+            var effectiveSettings = settings ?? new GoogleTranscriptionSettings();
+            ValidateSettings(effectiveSettings);
+
+            return TranscribePcmStreamCoreAsync(
+                pcm16Stream,
+                sampleRate,
+                channels,
+                effectiveSettings,
+                onChunkCompleted,
+                disposeStream: false,
+                cancellationToken);
         }
 
         /// <summary>
@@ -119,9 +173,43 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google
                 throw new FileNotFoundException("Audio file not found.", filePath);
 
             var effectiveSettings = settings ?? new GoogleTranscriptionSettings();
+            ValidateSettings(effectiveSettings);
             var resolvedMimeType = string.IsNullOrWhiteSpace(mimeType)
                 ? InferMimeType(filePath)
                 : mimeType.Trim();
+
+            // Stream long PCM WAV files directly in bounded <15 min windows when diarization is enabled,
+            // avoiding both Google's 15-minute diarization limit and loading multi-hour WAVs into memory.
+            if (effectiveSettings.Diarization &&
+                string.Equals(resolvedMimeType, "audio/wav", StringComparison.OrdinalIgnoreCase))
+            {
+                var headerProbe = new byte[Math.Min(4096, (int)new FileInfo(filePath).Length)];
+                await using (var probeStream = File.OpenRead(filePath))
+                {
+                    var read = await probeStream.ReadAsync(headerProbe, cancellationToken).ConfigureAwait(false);
+                    if (GoogleWavUtilities.TryParsePcmWav(headerProbe.AsSpan(0, read), out var wavInfo))
+                    {
+                        var actualDataLen = Math.Max(0L, new FileInfo(filePath).Length - wavInfo.DataOffset);
+                        var totalDuration = wavInfo.BytesPerSecond > 0
+                            ? TimeSpan.FromSeconds((double)actualDataLen / wavInfo.BytesPerSecond)
+                            : TimeSpan.Zero;
+
+                        if (totalDuration > effectiveSettings.DiarizationChunkDuration)
+                        {
+                            await using var fs = File.OpenRead(filePath);
+                            fs.Seek(wavInfo.DataOffset, SeekOrigin.Begin);
+                            return await TranscribePcmStreamCoreAsync(
+                                fs,
+                                wavInfo.SampleRate,
+                                wavInfo.Channels,
+                                effectiveSettings,
+                                onChunkCompleted: null,
+                                disposeStream: false,
+                                cancellationToken).ConfigureAwait(false);
+                        }
+                    }
+                }
+            }
 
             var fileInfo = new FileInfo(filePath);
             if (fileInfo.Length <= effectiveSettings.InlineAudioThresholdBytes)
@@ -554,9 +642,286 @@ namespace Ai.Tlbx.VoiceAssistant.Provider.Google
                 : _apiKey;
         }
 
+        private async Task<GoogleTranscriptionResult> TranscribePcmStreamCoreAsync(
+            Stream pcm16Stream,
+            int sampleRate,
+            int channels,
+            GoogleTranscriptionSettings settings,
+            Action<StructuredTranscript>? onChunkCompleted,
+            bool disposeStream,
+            CancellationToken cancellationToken)
+        {
+            ObjectDisposedException.ThrowIf(_isDisposed, this);
+
+            var frameBytes = channels * 2;
+            var bytesPerSecond = sampleRate * frameBytes;
+            var maxChunkDuration = settings.Diarization
+                ? settings.DiarizationChunkDuration
+                : TimeSpan.FromMinutes(14);
+            var chunkTargetBytes = Math.Max(frameBytes, (int)Math.Round(maxChunkDuration.TotalSeconds * bytesPerSecond));
+            chunkTargetBytes -= chunkTargetBytes % frameBytes;
+
+            var tracker = settings.Diarization && settings.EnableSessionSpeakerAnnotations
+                ? new GoogleSessionSpeakerTracker()
+                : null;
+            var sessionScopeId = tracker?.SessionScopeId ?? ("google-batch-" + Guid.NewGuid().ToString("N")[..12]);
+
+            var allSegments = new List<TranscriptSegment>();
+            var combinedText = new StringBuilder();
+            string? primaryLanguage = null;
+            string? modelVersion = null;
+            string? lastResponseId = null;
+            string? lastFinishReason = null;
+
+            int totalInputTokens = 0;
+            int totalInputAudioTokens = 0;
+            int totalOutputTokens = 0;
+            int totalReportedInput = 0;
+            int totalReportedOutput = 0;
+            int totalReportedTokens = 0;
+            bool hasUsage = false;
+            string? serviceTier = null;
+
+            long processedBytes = 0;
+            int chunkIndex = 0;
+            var buffer = new byte[chunkTargetBytes];
+
+            try
+            {
+                while (true)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    int bytesRead = 0;
+                    while (bytesRead < chunkTargetBytes)
+                    {
+                        var n = await pcm16Stream.ReadAsync(buffer.AsMemory(bytesRead, chunkTargetBytes - bytesRead), cancellationToken).ConfigureAwait(false);
+                        if (n == 0)
+                            break;
+                        bytesRead += n;
+                    }
+
+                    bytesRead -= bytesRead % frameBytes;
+                    if (bytesRead <= 0)
+                        break;
+
+                    chunkIndex++;
+                    var chunkOffset = TimeSpan.FromSeconds((double)processedBytes / bytesPerSecond);
+                    var chunkDuration = TimeSpan.FromSeconds((double)bytesRead / bytesPerSecond);
+                    var chunkWav = GoogleWavUtilities.EncodePcm16ToWav(buffer.AsSpan(0, bytesRead), sampleRate, channels);
+
+                    var part = new GenerateContentPart
+                    {
+                        InlineData = new InlineData
+                        {
+                            MimeType = "audio/wav",
+                            Data = Convert.ToBase64String(chunkWav)
+                        }
+                    };
+
+                    var chunkResult = await SendGenerateContentAsync(part, settings, cancellationToken).ConfigureAwait(false);
+                    processedBytes += bytesRead;
+
+                    modelVersion ??= chunkResult.ModelVersion;
+                    lastResponseId = chunkResult.ResponseId ?? lastResponseId;
+                    lastFinishReason = chunkResult.FinishReason ?? lastFinishReason;
+                    if (primaryLanguage == null && !string.IsNullOrWhiteSpace(chunkResult.Language))
+                        primaryLanguage = chunkResult.Language;
+
+                    Dictionary<string, string>? speakerMap = null;
+                    if (tracker != null && chunkResult.Transcript.Segments.Count > 0)
+                    {
+                        var monoSamples = GoogleWavUtilities.ExtractMonoPcm16Samples(buffer.AsSpan(0, bytesRead), channels);
+                        speakerMap = tracker.ResolveChunkSpeakers(monoSamples, sampleRate, chunkResult.Transcript.Segments);
+                    }
+
+                    var requestScopeId = $"{sessionScopeId}/{chunkIndex}";
+                    var shiftedChunkSegments = ShiftAndAnnotateSegments(
+                        chunkResult.Transcript.Segments,
+                        chunkOffset,
+                        requestScopeId,
+                        tracker?.SessionScopeId,
+                        speakerMap);
+
+                    allSegments.AddRange(shiftedChunkSegments);
+                    if (!string.IsNullOrWhiteSpace(chunkResult.Text))
+                    {
+                        if (combinedText.Length > 0)
+                            combinedText.Append(' ');
+                        combinedText.Append(chunkResult.Text);
+                    }
+
+                    if (chunkResult.Usage is { HasUsage: true } u)
+                    {
+                        hasUsage = true;
+                        totalInputTokens += u.InputTokens ?? 0;
+                        totalInputAudioTokens += u.InputAudioTokens ?? 0;
+                        totalOutputTokens += u.OutputTokens ?? 0;
+                        totalReportedInput += u.ReportedInputTokens ?? u.TotalInputTokens;
+                        totalReportedOutput += u.ReportedOutputTokens ?? u.TotalOutputTokens;
+                        totalReportedTokens += u.ReportedTotalTokens ?? u.TotalTokens;
+                        serviceTier ??= u.ServiceTier;
+                    }
+
+                    if (onChunkCompleted != null)
+                    {
+                        onChunkCompleted(new StructuredTranscript
+                        {
+                            ProviderId = "google",
+                            ModelId = modelVersion ?? settings.GetModelId(),
+                            Text = chunkResult.Text,
+                            Language = chunkResult.Language ?? primaryLanguage,
+                            Duration = chunkDuration,
+                            IsFinal = true,
+                            IsSpeechFinal = true,
+                            SnapshotRevision = chunkIndex,
+                            IsSnapshotComplete = true,
+                            IsSessionFinal = false,
+                            AudioStart = chunkOffset,
+                            AudioEnd = chunkOffset + chunkDuration,
+                            Segments = shiftedChunkSegments
+                        });
+                    }
+                }
+            }
+            finally
+            {
+                if (disposeStream)
+                {
+                    await pcm16Stream.DisposeAsync().ConfigureAwait(false);
+                }
+            }
+
+            var totalAudioDuration = TimeSpan.FromSeconds((double)processedBytes / bytesPerSecond);
+            var mergedUsage = hasUsage
+                ? new UsageReport
+                {
+                    ProviderId = "google",
+                    ModelId = modelVersion ?? settings.GetModelId(),
+                    ServiceTier = serviceTier,
+                    OperationType = UsageOperationType.Transcription,
+                    MeasurementSource = UsageMeasurementSource.ProviderReported,
+                    InputTokens = totalInputTokens > 0 ? totalInputTokens : null,
+                    InputAudioTokens = totalInputAudioTokens > 0 ? totalInputAudioTokens : null,
+                    OutputTokens = totalOutputTokens > 0 ? totalOutputTokens : null,
+                    ReportedInputTokens = totalReportedInput,
+                    ReportedOutputTokens = totalReportedOutput,
+                    ReportedTotalTokens = totalReportedTokens,
+                    InputAudioDuration = totalAudioDuration,
+                    IsFinal = true
+                }
+                : null;
+
+            var mergedTranscript = new StructuredTranscript
+            {
+                ProviderId = "google",
+                ModelId = modelVersion ?? settings.GetModelId(),
+                Text = combinedText.ToString(),
+                Language = primaryLanguage,
+                Duration = totalAudioDuration,
+                IsFinal = true,
+                IsSpeechFinal = true,
+                SnapshotRevision = chunkIndex,
+                IsSnapshotComplete = true,
+                IsSessionFinal = true,
+                AudioStart = TimeSpan.Zero,
+                AudioEnd = totalAudioDuration,
+                Segments = allSegments
+            };
+
+            return new GoogleTranscriptionResult
+            {
+                Transcript = mergedTranscript,
+                Usage = mergedUsage,
+                ModelVersion = modelVersion,
+                ResponseId = lastResponseId,
+                FinishReason = lastFinishReason
+            };
+        }
+
+        internal static List<TranscriptSegment> ShiftAndAnnotateSegments(
+            IReadOnlyList<TranscriptSegment> segments,
+            TimeSpan offset,
+            string requestScopeId,
+            string? sessionScopeId,
+            Dictionary<string, string>? speakerMap)
+        {
+            var result = new List<TranscriptSegment>(segments.Count);
+            foreach (var seg in segments)
+            {
+                string? sessionSpeakerId = null;
+                if (speakerMap != null && !string.IsNullOrWhiteSpace(seg.Speaker))
+                {
+                    speakerMap.TryGetValue(seg.Speaker, out sessionSpeakerId);
+                }
+
+                var hasNativeSpeaker = !string.IsNullOrWhiteSpace(seg.Speaker);
+                var shiftedWords = new List<TranscriptWord>(seg.Words.Count);
+                foreach (var w in seg.Words)
+                {
+                    string? wordSessionSpeaker = null;
+                    if (speakerMap != null && !string.IsNullOrWhiteSpace(w.Speaker))
+                    {
+                        speakerMap.TryGetValue(w.Speaker, out wordSessionSpeaker);
+                    }
+
+                    var hasNativeWordSpeaker = !string.IsNullOrWhiteSpace(w.Speaker);
+                    shiftedWords.Add(new TranscriptWord
+                    {
+                        Text = w.Text,
+                        Speaker = w.Speaker,
+                        LocalSpeaker = w.LocalSpeaker ?? w.Speaker,
+                        SessionSpeakerId = wordSessionSpeaker,
+                        SessionSpeakerScopeId = wordSessionSpeaker != null ? sessionScopeId : null,
+                        SpeakerScope = hasNativeWordSpeaker ? TranscriptSpeakerScope.Request : TranscriptSpeakerScope.Unspecified,
+                        SpeakerScopeId = hasNativeWordSpeaker ? requestScopeId : null,
+                        Start = w.Start.HasValue ? w.Start.Value + offset : null,
+                        End = w.End.HasValue ? w.End.Value + offset : null
+                    });
+                }
+
+                result.Add(new TranscriptSegment
+                {
+                    Id = seg.Id,
+                    Text = seg.Text,
+                    Speaker = seg.Speaker,
+                    LocalSpeaker = seg.LocalSpeaker ?? seg.Speaker,
+                    SessionSpeakerId = sessionSpeakerId,
+                    SessionSpeakerScopeId = sessionSpeakerId != null ? sessionScopeId : null,
+                    SpeakerScope = hasNativeSpeaker ? TranscriptSpeakerScope.Request : TranscriptSpeakerScope.Unspecified,
+                    SpeakerScopeId = hasNativeSpeaker ? requestScopeId : null,
+                    ChannelIndex = seg.ChannelIndex,
+                    Start = seg.Start.HasValue ? seg.Start.Value + offset : null,
+                    End = seg.End.HasValue ? seg.End.Value + offset : null,
+                    Words = shiftedWords
+                });
+            }
+
+            return result;
+        }
+
         private static void ValidateSettings(GoogleTranscriptionSettings settings)
         {
             ArgumentNullException.ThrowIfNull(settings);
+
+            if (settings.Mode == GoogleTranscriptionMode.Smart && settings.Diarization)
+            {
+                throw new ArgumentException(
+                    "Google SMART transcription mode is incompatible with speaker diarization. Set Mode to Verbatim (or null) when Diarization is enabled.");
+            }
+
+            if (settings.Mode == GoogleTranscriptionMode.Smart && settings.WordTimestamps)
+            {
+                throw new ArgumentException(
+                    "Google SMART transcription mode is incompatible with word timestamps. Set WordTimestamps to false or use Verbatim mode.");
+            }
+
+            if (settings.Diarization &&
+                (settings.DiarizationChunkDuration <= TimeSpan.Zero || settings.DiarizationChunkDuration > TimeSpan.FromMinutes(15)))
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(settings),
+                    "DiarizationChunkDuration must be greater than zero and at most 15 minutes (Google's per-request diarization limit).");
+            }
 
             if (settings.CustomVocabulary is { Count: > AudioTranscriptionConfig.MaxCustomVocabularyTerms })
             {

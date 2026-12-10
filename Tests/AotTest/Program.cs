@@ -25,7 +25,8 @@ _ = GoogleModel.GeminiTranscribeLive1.ToApiString();
 _ = GoogleModel.Gemini35LiveTranslatePreview.ToApiString();
 _ = GoogleModel.Gemini35TranscribeLive.ToApiString();
 _ = GoogleBatchTranscriptionModel.GeminiTranscribe1.ToApiString();
-_ = new GoogleTranscriptionSettings { Mode = GoogleTranscriptionMode.Smart, WordTimestamps = true, Diarization = true };
+_ = new GoogleTranscriptionSettings { Mode = GoogleTranscriptionMode.Smart };
+_ = new GoogleHttpLiveTranscriptionOptions { MaxSectionDuration = TimeSpan.FromMinutes(14) };
 using var _googleBatchAot = new GoogleTranscriptionClient("aot-contract-no-network");
 var hybridJournal = new OpenAiLiveToolJournal();
 var hybridContext = new OpenAiLiveBackendContext("aot", new("aot-job", "client", 0, null), new(), [], [],
